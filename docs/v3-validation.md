@@ -80,7 +80,8 @@ on an equivalent Docker archive using its tar driver with configured
 existence for the relevant dependency controls. It is not a comparison
 against every possible custom assertion or runtime configuration.
 
-The [complete data](evidence/v3/contract-benchmark.json) includes each
+The [benchmark summary and case-file index](evidence/v3/contract-benchmark.json)
+links to four JSON shards which together include each
 unique layout index hash, fault family, platform, expected contract label,
 actual exit, report summary, timing and child-process RSS. The native
 compiled controls above are the more meaningful ABI comparison, because

@@ -1,0 +1,14 @@
+PASS 127.0.0.1:36041/fixture/image:pass
+FAIL 127.0.0.1:36041/fixture/image:fail
+INCONCLUSIVE 127.0.0.1:36041/fixture/image:inconclusive
+FAIL 127.0.0.1:36041/fixture/image:multi
+PASS 127.0.0.1:36041/fixture/image:multi
+FAIL 127.0.0.1:36041/fixture/image:multi
+PASS 127.0.0.1:36041/fixture/image:dependencies-pass
+FAIL 127.0.0.1:36041/fixture/image:dependencies-fail
+PASS 127.0.0.1:36041/fixture/image:dependencies-fail
+PASS 127.0.0.1:36041/fixture/image:shell-pass
+FAIL 127.0.0.1:36041/fixture/image:shell-fail
+FAIL 127.0.0.1:36041/fixture/image:pass
+All release executable smoke tests passed
+Startup contract CLI, signed evidence, explicit digest rejection, offline and HTTPS admission, and comparison controls passed.

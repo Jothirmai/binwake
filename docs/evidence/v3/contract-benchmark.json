@@ -1,0 +1,54 @@
+{
+  "summary": {
+    "method": "generated structural ELF fixtures with unique layer markers; no payload execution; repeated fault families, not independent production images",
+    "host": "x86_64",
+    "repeat": 8,
+    "binwake_version": "v3.0.0-dev.84af96f",
+    "binwake": {
+      "cases": 224,
+      "matches_contract_labels": 224,
+      "outcomes": {
+        "FAIL->FAIL": 128,
+        "INCONCLUSIVE->INCONCLUSIVE": 48,
+        "PASS->PASS": 48
+      },
+      "median_ms": 5.672,
+      "p95_ms": 9.471,
+      "peak_rss_kib": 21208
+    },
+    "tare_commit": "b17f0ecdea503b39163d83d6a5f6e10a4803d779",
+    "tare_version": "tare b17f0ec",
+    "tare_scan": {
+      "cases": 224,
+      "matches_contract_labels": 48,
+      "outcomes": {
+        "FAIL->PASS": 128,
+        "INCONCLUSIVE->PASS": 48,
+        "PASS->PASS": 48
+      },
+      "median_ms": 3.487,
+      "p95_ms": 5.656,
+      "peak_rss_kib": 21208
+    },
+    "cst_commit": "875db30c6e599f4bc4e6345998b194b56335b385",
+    "cst_tar": {
+      "cases": 224,
+      "matches_contract_labels": 96,
+      "outcomes": {
+        "FAIL->FAIL": 48,
+        "FAIL->PASS": 80,
+        "INCONCLUSIVE->PASS": 48,
+        "PASS->PASS": 48
+      },
+      "median_ms": 6.888,
+      "p95_ms": 14.328,
+      "peak_rss_kib": 21208
+    }
+  },
+  "case_files": [
+    "contract-benchmark-cases-1.json",
+    "contract-benchmark-cases-2.json",
+    "contract-benchmark-cases-3.json",
+    "contract-benchmark-cases-4.json"
+  ]
+}

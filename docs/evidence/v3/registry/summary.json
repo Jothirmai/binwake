@@ -1,0 +1,103 @@
+[
+  {
+    "case": "calico-bad",
+    "image": "docker.io/calico/istio-ztunnel@sha256:5e5f9bef82e16e38833ddd37f92d14bcb232c7538e237cb87362380331294ea5",
+    "platform": "linux/arm64",
+    "v2_expected_exit": 1,
+    "v3_exit": 1,
+    "v3_status": "FAIL",
+    "findings": [
+      {
+        "code": "ARCH_MISMATCH",
+        "message": "Native startup chain expects arm64 but ELF reports amd64",
+        "path": "/usr/bin/ztunnel",
+        "expected": "arm64",
+        "actual": "amd64"
+      }
+    ],
+    "elapsed_seconds": 12.118
+  },
+  {
+    "case": "calico-good",
+    "image": "docker.io/calico/istio-ztunnel@sha256:067c56226281b6324e2ab8a1716bce3b1d04ee9949704244e6a2a55a53b3f862",
+    "platform": "linux/arm64",
+    "v2_expected_exit": 0,
+    "v3_exit": 0,
+    "v3_status": "PASS",
+    "findings": [
+      {
+        "code": "ABI_SYMBOL_INVENTORY_MATCH",
+        "message": "Validated strong relocation-referenced symbol availability and declared x86 ISA requirements; exact binding, execution and undeclared CPU instructions are not verified."
+      },
+      {
+        "code": "STARTUP_DEPENDENCIES_MATCH",
+        "message": "Startup chain and supported ELF DT_NEEDED dependencies passed static inspection; GNU version definitions are checked where supported; symbol binding and runtime behavior are not verified."
+      }
+    ],
+    "elapsed_seconds": 9.845
+  },
+  {
+    "case": "minideb-bad",
+    "image": "docker.io/bitnami/minideb@sha256:e9e96c13cfec9f22f932d616c3fe0c2f843227ba118b205cd1e8959c97e9848c",
+    "platform": "linux/amd64",
+    "v2_expected_exit": 1,
+    "v3_exit": 1,
+    "v3_status": "FAIL",
+    "findings": [
+      {
+        "code": "ARCH_MISMATCH",
+        "message": "Native startup chain expects amd64 but ELF reports arm64",
+        "path": "/usr/bin/bash",
+        "expected": "amd64",
+        "actual": "arm64"
+      }
+    ],
+    "elapsed_seconds": 10.681
+  },
+  {
+    "case": "minideb-good",
+    "image": "docker.io/bitnami/minideb@sha256:b7079b39e68eec9d784ac6eddcc1dbde7fd7f2084db7bb46a109ae3e5a623036",
+    "platform": "linux/amd64",
+    "v2_expected_exit": 0,
+    "v3_exit": 0,
+    "v3_status": "PASS",
+    "findings": [
+      {
+        "code": "ABI_SYMBOL_INVENTORY_MATCH",
+        "message": "Validated strong relocation-referenced symbol availability and declared x86 ISA requirements; exact binding, execution and undeclared CPU instructions are not verified."
+      },
+      {
+        "code": "STARTUP_DEPENDENCIES_MATCH",
+        "message": "Startup chain and supported ELF DT_NEEDED dependencies passed static inspection; GNU version definitions are checked where supported; symbol binding and runtime behavior are not verified."
+      }
+    ],
+    "elapsed_seconds": 11.806
+  },
+  {
+    "case": "alpine-both",
+    "image": "docker.io/library/alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2",
+    "platform": "all",
+    "v2_expected_exit": 0,
+    "v3_exit": 0,
+    "v3_status": "PASS",
+    "findings": [
+      {
+        "code": "ABI_SYMBOL_INVENTORY_MATCH",
+        "message": "Validated strong relocation-referenced symbol availability and declared x86 ISA requirements; exact binding, execution and undeclared CPU instructions are not verified."
+      },
+      {
+        "code": "STARTUP_DEPENDENCIES_MATCH",
+        "message": "Startup chain and supported ELF DT_NEEDED dependencies passed static inspection; GNU version definitions are checked where supported; symbol binding and runtime behavior are not verified."
+      },
+      {
+        "code": "ABI_SYMBOL_INVENTORY_MATCH",
+        "message": "Validated strong relocation-referenced symbol availability and declared x86 ISA requirements; exact binding, execution and undeclared CPU instructions are not verified."
+      },
+      {
+        "code": "STARTUP_DEPENDENCIES_MATCH",
+        "message": "Startup chain and supported ELF DT_NEEDED dependencies passed static inspection; GNU version definitions are checked where supported; symbol binding and runtime behavior are not verified."
+      }
+    ],
+    "elapsed_seconds": 9.749
+  }
+]
