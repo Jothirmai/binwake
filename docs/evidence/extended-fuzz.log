@@ -1,0 +1,15 @@
+fuzz: elapsed: 0s, gathering baseline coverage: 0/28 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 28/28 completed, now fuzzing with 2 workers
+fuzz: elapsed: 3s, execs: 3127 (1042/sec), new interesting: 1 (total: 29)
+fuzz: elapsed: 6s, execs: 54701 (17195/sec), new interesting: 3 (total: 31)
+fuzz: elapsed: 9s, execs: 102692 (15997/sec), new interesting: 12 (total: 40)
+fuzz: elapsed: 12s, execs: 112382 (3231/sec), new interesting: 13 (total: 41)
+fuzz: elapsed: 15s, execs: 114419 (679/sec), new interesting: 14 (total: 42)
+fuzz: elapsed: 18s, execs: 156782 (14126/sec), new interesting: 17 (total: 45)
+fuzz: elapsed: 21s, execs: 170096 (4438/sec), new interesting: 20 (total: 48)
+fuzz: elapsed: 24s, execs: 311650 (47189/sec), new interesting: 26 (total: 54)
+fuzz: elapsed: 27s, execs: 348477 (12273/sec), new interesting: 28 (total: 56)
+fuzz: elapsed: 30s, execs: 387265 (12925/sec), new interesting: 28 (total: 56)
+fuzz: elapsed: 31s, execs: 387265 (0/sec), new interesting: 28 (total: 56)
+PASS
+ok  	binwake/internal/binwake	31.050s

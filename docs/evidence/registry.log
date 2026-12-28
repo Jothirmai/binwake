@@ -1,0 +1,23 @@
+FAIL  docker.io/calico/istio-ztunnel@sha256:5e5f9bef82e16e38833ddd37f92d14bcb232c7538e237cb87362380331294ea5  sha256:5e5f9bef82e16e38833ddd37f92d14bcb232c7538e237cb87362380331294ea5
+  FAIL  linux/arm64  sha256:5e5f9bef82e16e38833ddd37f92d14bcb232c7538e237cb87362380331294ea5
+    startup: /usr/bin/ztunnel
+    startup: /usr/bin/ztunnel (ELF amd64)
+    ARCH_MISMATCH: Native startup chain expects arm64 but ELF reports amd64 [/usr/bin/ztunnel]
+PASS  docker.io/calico/istio-ztunnel@sha256:067c56226281b6324e2ab8a1716bce3b1d04ee9949704244e6a2a55a53b3f862  sha256:067c56226281b6324e2ab8a1716bce3b1d04ee9949704244e6a2a55a53b3f862
+  PASS  linux/arm64  sha256:067c56226281b6324e2ab8a1716bce3b1d04ee9949704244e6a2a55a53b3f862
+    startup: /usr/bin/ztunnel
+    startup: /usr/bin/ztunnel (ELF arm64)
+    ELF loader: /lib/ld-linux-aarch64.so.1 (ELF arm64)
+    STARTUP_CHAIN_MATCH: Checked startup executable and recognized interpreter/loader chain for native arm64. This is not a runtime smoke test.
+FAIL  docker.io/bitnami/minideb@sha256:e9e96c13cfec9f22f932d616c3fe0c2f843227ba118b205cd1e8959c97e9848c  sha256:e9e96c13cfec9f22f932d616c3fe0c2f843227ba118b205cd1e8959c97e9848c
+  FAIL  linux/amd64  sha256:e9e96c13cfec9f22f932d616c3fe0c2f843227ba118b205cd1e8959c97e9848c
+    startup: /bin/bash
+    startup: /usr/bin/bash (ELF arm64)
+    ARCH_MISMATCH: Native startup chain expects amd64 but ELF reports arm64 [/usr/bin/bash]
+PASS  docker.io/bitnami/minideb@sha256:b7079b39e68eec9d784ac6eddcc1dbde7fd7f2084db7bb46a109ae3e5a623036  sha256:b7079b39e68eec9d784ac6eddcc1dbde7fd7f2084db7bb46a109ae3e5a623036
+  PASS  linux/amd64  sha256:b7079b39e68eec9d784ac6eddcc1dbde7fd7f2084db7bb46a109ae3e5a623036
+    startup: /bin/bash
+    startup: /usr/bin/bash (ELF amd64)
+    ELF loader: /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 (ELF amd64)
+    STARTUP_CHAIN_MATCH: Checked startup executable and recognized interpreter/loader chain for native amd64. This is not a runtime smoke test.
+All pinned public image checks matched expectations

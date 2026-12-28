@@ -1,0 +1,300 @@
+package binwake
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"path/filepath"
+	"strings"
+
+	"github.com/google/go-containerregistry/pkg/authn"
+	"github.com/google/go-containerregistry/pkg/name"
+	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/layout"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
+)
+
+const maxManifestSize = 16 << 20
+
+type scanner struct {
+	ctx       context.Context
+	o         Options
+	report    *Report
+	count     int
+	visited   int
+	exhausted bool
+}
+
+// Scan accepts a normal registry image reference or an OCI layout directory.
+// Registry access is read-only and uses standard Docker credential config.
+func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
+	label := ref
+	if layoutDir != "" {
+		label = "oci-layout:" + layoutDir
+	}
+	r := Report{SchemaVersion: 1, Image: label, Results: []Result{}}
+	s := scanner{ctx: ctx, o: o, report: &r}
+	if err := o.Validate(); err != nil {
+		s.add(result("", "", Unknown, "OPTIONS", err.Error()))
+		r.finish()
+		return r
+	}
+	if layoutDir != "" {
+		p, err := layout.FromPath(filepath.Clean(layoutDir))
+		if err != nil {
+			s.error("", "", err)
+			r.finish()
+			return r
+		}
+		idx, err := p.ImageIndex()
+		if err != nil {
+			s.error("", "", err)
+			r.finish()
+			return r
+		}
+		dg, err := idx.Digest()
+		if err != nil {
+			s.error("", "", err)
+			r.finish()
+			return r
+		}
+		r.RootDigest = dg.String()
+		s.index(idx, dg, -1, 0)
+	} else {
+		parsed, err := name.ParseReference(ref)
+		if err != nil {
+			s.error("", "", err)
+			r.finish()
+			return r
+		}
+		d, err := remote.Get(parsed, remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain))
+		if err != nil {
+			s.error("", "", err)
+			r.finish()
+			return r
+		}
+		if err = checkDigest(d.Digest, d.Manifest); err != nil {
+			s.error("", "", err)
+			r.finish()
+			return r
+		}
+		r.RootDigest = d.Digest.String()
+		if requested, ok := parsed.(name.Digest); ok && requested.DigestStr() != r.RootDigest {
+			s.error("", r.RootDigest, fmt.Errorf("requested digest does not match received manifest"))
+			r.finish()
+			return r
+		}
+		if d.MediaType.IsIndex() {
+			idx, e := d.ImageIndex()
+			if e != nil {
+				s.error("", r.RootDigest, e)
+			} else {
+				s.index(idx, d.Digest, d.Size, 0)
+			}
+		} else if d.MediaType.IsImage() {
+			img, e := d.Image()
+			if e != nil {
+				s.error("", r.RootDigest, e)
+			} else {
+				s.image(img, d.Digest, d.Size, nil)
+			}
+		} else {
+			s.add(result("", r.RootDigest, Unknown, "UNSUPPORTED_MANIFEST", "Unsupported manifest media type "+string(d.MediaType)))
+		}
+	}
+	r.finish()
+	return r
+}
+func (s *scanner) add(r Result) { s.report.Results = append(s.report.Results, r) }
+func (s *scanner) error(platform, digest string, err error) {
+	s.add(result(platform, digest, Unknown, "INSPECTION_ERROR", err.Error()))
+}
+func platformName(p *v1.Platform) string {
+	if p == nil {
+		return ""
+	}
+	return p.OS + "/" + p.Architecture
+}
+func compatibleVariant(arch, variant string) bool {
+	return variant == "" || (arch == "arm64" && variant == "v8") || (arch == "amd64" && variant == "v1")
+}
+func verifyManifest(raw []byte, digest v1.Hash, size int64) error {
+	if len(raw) > maxManifestSize {
+		return fmt.Errorf("manifest exceeds inspection size limit")
+	}
+	if size >= 0 && int64(len(raw)) != size {
+		return fmt.Errorf("manifest size mismatch")
+	}
+	return checkDigest(digest, raw)
+}
+func (s *scanner) index(idx v1.ImageIndex, digest v1.Hash, size int64, depth int) {
+	if s.exhausted {
+		return
+	}
+	if depth > 8 {
+		s.error("", digest.String(), fmt.Errorf("nested index depth exceeded"))
+		return
+	}
+	raw, err := idx.RawManifest()
+	if err != nil {
+		s.error("", digest.String(), err)
+		return
+	}
+	if err = verifyManifest(raw, digest, size); err != nil {
+		s.error("", digest.String(), err)
+		return
+	}
+	var im v1.IndexManifest
+	if err = json.Unmarshal(raw, &im); err != nil {
+		s.error("", digest.String(), err)
+		return
+	}
+	if im.SchemaVersion != 2 {
+		s.error("", digest.String(), fmt.Errorf("unsupported index schema"))
+		return
+	}
+	for _, d := range im.Manifests {
+		if s.exhausted {
+			return
+		}
+		s.visited++
+		if s.visited > s.o.MaxImages*8 {
+			s.error("", digest.String(), fmt.Errorf("index descriptor budget exceeded"))
+			s.exhausted = true
+			return
+		}
+		if err := s.ctx.Err(); err != nil {
+			s.error("", digest.String(), err)
+			s.exhausted = true
+			return
+		}
+		p := platformName(d.Platform)
+		if d.Annotations["vnd.docker.reference.type"] == "attestation-manifest" || d.ArtifactType != "" {
+			s.add(result(p, d.Digest.String(), Skipped, "NON_RUNTIME_ARTIFACT", "Explicitly identified non-runtime artifact."))
+			continue
+		}
+		if p == "unknown/unknown" {
+			s.add(result(p, d.Digest.String(), Unknown, "UNKNOWN_PLATFORM", "Unknown platform without explicit non-runtime artifact metadata."))
+			continue
+		}
+		if d.Size < 0 || d.Size > maxManifestSize {
+			s.add(result(p, d.Digest.String(), Unknown, "DESCRIPTOR_SIZE", "Invalid or oversized manifest descriptor."))
+			continue
+		}
+		if d.Platform != nil && p != "/" && (!selected(p, s.o) || !compatibleVariant(d.Platform.Architecture, d.Platform.Variant)) {
+			s.add(result(p, d.Digest.String(), Skipped, "PLATFORM_OUT_OF_SCOPE", "Platform or CPU variant outside selected native Linux AMD64/ARM64 scope."))
+			continue
+		}
+		if len(d.URLs) > 0 {
+			s.add(result(p, d.Digest.String(), Unknown, "EXTERNAL_DESCRIPTOR", "External descriptor URLs are not followed."))
+			continue
+		}
+		if d.MediaType.IsIndex() {
+			child, e := idx.ImageIndex(d.Digest)
+			if e != nil {
+				s.error(p, d.Digest.String(), e)
+			} else {
+				s.index(child, d.Digest, d.Size, depth+1)
+			}
+		} else if d.MediaType.IsImage() {
+			if s.count >= s.o.MaxImages {
+				s.error(p, d.Digest.String(), fmt.Errorf("image platform budget exceeded"))
+				s.exhausted = true
+				return
+			}
+			s.count++
+			img, e := idx.Image(d.Digest)
+			if e != nil {
+				s.error(p, d.Digest.String(), e)
+			} else {
+				s.image(img, d.Digest, d.Size, d.Platform)
+			}
+		} else {
+			s.add(result(p, d.Digest.String(), Unknown, "UNSUPPORTED_DESCRIPTOR", "Unsupported index child media type "+string(d.MediaType)))
+		}
+	}
+}
+func (s *scanner) image(img v1.Image, digest v1.Hash, size int64, expected *v1.Platform) {
+	p := platformName(expected)
+	d := digest.String()
+	raw, err := img.RawManifest()
+	if err != nil {
+		s.error(p, d, err)
+		return
+	}
+	if err = verifyManifest(raw, digest, size); err != nil {
+		s.error(p, d, err)
+		return
+	}
+	var m v1.Manifest
+	if err = json.Unmarshal(raw, &m); err != nil {
+		s.error(p, d, err)
+		return
+	}
+	if m.SchemaVersion != 2 {
+		s.error(p, d, fmt.Errorf("unsupported image schema"))
+		return
+	}
+	if !m.Config.MediaType.IsConfig() {
+		s.error(p, d, fmt.Errorf("image descriptor does not contain a supported runtime config"))
+		return
+	}
+	if len(m.Config.URLs) > 0 {
+		s.error(p, d, fmt.Errorf("external config URLs are not followed"))
+		return
+	}
+	if m.Config.Size < 0 || m.Config.Size > maxManifestSize {
+		s.error(p, d, fmt.Errorf("config size outside inspection limit"))
+		return
+	}
+	b, err := img.RawConfigFile()
+	if err != nil {
+		s.error(p, d, err)
+		return
+	}
+	if err = verifyManifest(b, m.Config.Digest, m.Config.Size); err != nil {
+		s.error(p, d, err)
+		return
+	}
+	var cfg v1.ConfigFile
+	if err = json.Unmarshal(b, &cfg); err != nil {
+		s.error(p, d, err)
+		return
+	}
+	actual := cfg.OS + "/" + cfg.Architecture
+	if expected != nil && p != "/" && p != actual {
+		r := result(p, d, Fail, "CONFIG_PLATFORM_MISMATCH", "Index platform and image config architecture/OS disagree.")
+		r.Findings[0].Expected = p
+		r.Findings[0].Actual = actual
+		s.add(r)
+		return
+	}
+	p = actual
+	if !selected(p, s.o) || !compatibleVariant(cfg.Architecture, cfg.Variant) {
+		s.add(result(p, d, Skipped, "PLATFORM_OUT_OF_SCOPE", "Platform or CPU variant outside selected native Linux AMD64/ARM64 scope."))
+		return
+	}
+	r := Result{Platform: p, Digest: d, Status: Unknown, Findings: []Finding{}}
+	if expected != nil && expected.Variant != "" && cfg.Variant != "" && expected.Variant != cfg.Variant {
+		s.add(result(p, d, Unknown, "VARIANT_MISMATCH", "Index and config CPU variants differ."))
+		return
+	}
+	for _, l := range m.Layers {
+		if len(l.URLs) > 0 {
+			s.add(result(p, d, Unknown, "EXTERNAL_LAYER", "External layer URLs are not followed."))
+			return
+		}
+	}
+	if s.o.Command == "" && len(cfg.Config.Entrypoint) == 0 && len(cfg.Config.Cmd) == 0 {
+		s.add(result(p, d, Unknown, "NO_STARTUP", "Image has no default command; use --command."))
+		return
+	}
+	f, err := loadFS(s.ctx, img, &m, &cfg, s.o, &r)
+	if err != nil {
+		r.Findings = append(r.Findings, Finding{Code: "INSPECTION_INCOMPLETE", Message: err.Error()})
+		s.add(r)
+		return
+	}
+	f.check(&cfg, strings.TrimPrefix(p, "linux/"), s.o.Command, &r)
+	s.add(r)
+}

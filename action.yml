@@ -1,0 +1,57 @@
+name: Binwake
+description: Check native Linux container startup compatibility without running the image.
+branding:
+  icon: check-circle
+  color: blue
+inputs:
+  image:
+    description: Registry image reference to inspect (prefer immutable digest).
+    required: true
+  platform:
+    description: all, linux/amd64, or linux/arm64
+    default: all
+  command:
+    description: Optional literal startup executable override
+    default: ''
+  timeout:
+    description: Overall Go duration, e.g. 3m
+    default: 3m
+outputs:
+  report:
+    description: Absolute path to JSON report on the runner
+    value: ${{ steps.scan.outputs.report }}
+  exit-code:
+    description: '0 pass, 1 confirmed failure, 2 incomplete'
+    value: ${{ steps.scan.outputs.exit-code }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+      with:
+        go-version: '1.27.5'
+        cache: false
+    - name: Build and inspect
+      id: scan
+      shell: bash
+      env:
+        BINWAKE_IMAGE: ${{ inputs.image }}
+        BINWAKE_PLATFORM: ${{ inputs.platform }}
+        BINWAKE_COMMAND: ${{ inputs.command }}
+        BINWAKE_TIMEOUT: ${{ inputs.timeout }}
+      run: |
+        set -euo pipefail
+        work="$(mktemp -d "$RUNNER_TEMP/binwake.XXXXXX")"
+        report="$work/report.json"
+        binary="$work/binwake"
+        export GOTOOLCHAIN=local
+        cd "$GITHUB_ACTION_PATH"
+        CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -o "$binary" ./cmd/binwake
+        args=(check --format json --platform "$BINWAKE_PLATFORM" --timeout "$BINWAKE_TIMEOUT")
+        if [[ -n "$BINWAKE_COMMAND" ]]; then args+=(--command "$BINWAKE_COMMAND"); fi
+        set +e
+        "$binary" "${args[@]}" -- "$BINWAKE_IMAGE" > "$report"
+        status=$?
+        set -e
+        cat "$report"
+        printf 'report=%s\nexit-code=%s\n' "$report" "$status" >> "$GITHUB_OUTPUT"
+        exit "$status"

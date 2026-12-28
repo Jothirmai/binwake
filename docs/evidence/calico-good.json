@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "image": "oci-layout:/tmp/oci-investigation/competitors/calico-good/oci",
+  "root_digest": "sha256:3d2623471fa71dfe0bd6e28c10aa2b2dfb6bddcac9389ea3d3f58f4ea7ca1532",
+  "status": "PASS",
+  "results": [
+    {
+      "platform": "linux/arm64",
+      "digest": "sha256:067c56226281b6324e2ab8a1716bce3b1d04ee9949704244e6a2a55a53b3f862",
+      "status": "PASS",
+      "startup": "/usr/bin/ztunnel",
+      "findings": [
+        {
+          "code": "STARTUP_CHAIN_MATCH",
+          "message": "Checked startup executable and recognized interpreter/loader chain for native arm64. This is not a runtime smoke test."
+        }
+      ],
+      "chain": [
+        {
+          "role": "startup",
+          "path": "/usr/bin/ztunnel",
+          "format": "ELF",
+          "architecture": "arm64",
+          "layer": "sha256:89fbebaa6f4c820419e7e8485e24d291dcbfa21d89e19ca2745e586e19a13c3e",
+          "sha256": "sha256:8544602f6356feab045199c94a62be33dbc7bc76c088689c6072b059327728fb"
+        },
+        {
+          "role": "ELF loader",
+          "path": "/lib/ld-linux-aarch64.so.1",
+          "format": "ELF",
+          "architecture": "arm64",
+          "layer": "sha256:4a390d9ef62c4eacd77f5720abf9c5f92a2e47f05da4da6b01ca1a2acbd5a106",
+          "sha256": "sha256:65ef64eb6964e4103e07179ff02acb53149842c57b3934d0243b36ae463eaeea"
+        }
+      ],
+      "compressed_bytes": 9205684,
+      "uncompressed_bytes": 22045184
+    }
+  ]
+}

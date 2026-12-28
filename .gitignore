@@ -1,0 +1,4 @@
+/dist/
+/binwake
+*.test
+coverage.out

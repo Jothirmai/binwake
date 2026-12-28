@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "image": "oci-layout:/tmp/oci-investigation/competitors/minideb-good/oci",
+  "root_digest": "sha256:ab75c942470ba6704ef3cc9a8d9953454341790593e1397aaea8c47c29b0aee1",
+  "status": "PASS",
+  "results": [
+    {
+      "platform": "linux/amd64",
+      "digest": "sha256:b7079b39e68eec9d784ac6eddcc1dbde7fd7f2084db7bb46a109ae3e5a623036",
+      "status": "PASS",
+      "startup": "/bin/bash",
+      "findings": [
+        {
+          "code": "STARTUP_CHAIN_MATCH",
+          "message": "Checked startup executable and recognized interpreter/loader chain for native amd64. This is not a runtime smoke test."
+        }
+      ],
+      "chain": [
+        {
+          "role": "startup",
+          "path": "/usr/bin/bash",
+          "format": "ELF",
+          "architecture": "amd64",
+          "layer": "sha256:b73d18fda6d92118aaf529b1da21b27fa8ac050852cef39d60bda0613a890e4c",
+          "sha256": "sha256:223fe8564b60636bc738b6178d3ba9a50ef7d791266b0efae6363bb716e4c47f"
+        },
+        {
+          "role": "ELF loader",
+          "path": "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+          "format": "ELF",
+          "architecture": "amd64",
+          "layer": "sha256:b73d18fda6d92118aaf529b1da21b27fa8ac050852cef39d60bda0613a890e4c",
+          "sha256": "sha256:b2df024c2ba0a5885e975534a53531a4af5294a1427deb5518ceea2280e8fdd5"
+        }
+      ],
+      "compressed_bytes": 133304320,
+      "uncompressed_bytes": 133304320
+    }
+  ]
+}

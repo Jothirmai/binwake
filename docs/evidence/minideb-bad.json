@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "image": "oci-layout:/tmp/oci-investigation/competitors/minideb-bad/oci",
+  "root_digest": "sha256:0aa205a1bac0a81f8eea693b9b21a601c6dcd3cf73f1b162024d59dc64c57a01",
+  "status": "FAIL",
+  "results": [
+    {
+      "platform": "linux/amd64",
+      "digest": "sha256:e9e96c13cfec9f22f932d616c3fe0c2f843227ba118b205cd1e8959c97e9848c",
+      "status": "FAIL",
+      "startup": "/bin/bash",
+      "findings": [
+        {
+          "code": "ARCH_MISMATCH",
+          "message": "Native startup chain expects amd64 but ELF reports arm64",
+          "path": "/usr/bin/bash",
+          "expected": "amd64",
+          "actual": "arm64"
+        }
+      ],
+      "chain": [
+        {
+          "role": "startup",
+          "path": "/usr/bin/bash",
+          "format": "ELF",
+          "architecture": "arm64",
+          "layer": "sha256:4c7d3d93eceddd7d82b9bb96e871bb6f7e5db8f3e9b3a1856d56e180132e5bb2",
+          "sha256": "sha256:f5918390c5b15392ad8835e8368a79c1ee9937fbb19f2349cccf5d4524183299"
+        }
+      ],
+      "compressed_bytes": 39823662,
+      "uncompressed_bytes": 148193280
+    }
+  ]
+}

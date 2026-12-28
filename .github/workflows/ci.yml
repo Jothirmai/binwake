@@ -1,0 +1,117 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test -race -shuffle=on -count=3 -cover ./...
+      - run: go test ./internal/binwake -run '^$' -fuzz FuzzInspectHeader -fuzztime 10s -parallel 2
+      - name: Build and verify native release executable
+        run: |
+          bash scripts/build-release.sh v0.0.0-ci
+          (cd dist && sha256sum -c checksums.txt)
+          arch="$(go env GOARCH)"
+          mkdir -p "$RUNNER_TEMP/release-smoke"
+          tar -xzf "dist/binwake-v0.0.0-ci-linux-$arch.tar.gz" -C "$RUNNER_TEMP/release-smoke"
+          "$RUNNER_TEMP/release-smoke/binwake" version
+          bash scripts/smoke-release.sh "$RUNNER_TEMP/release-smoke/binwake"
+  action-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - name: Start a loopback fixture registry
+        id: registry
+        shell: bash
+        run: |
+          address="$RUNNER_TEMP/binwake-fixture-address"
+          python3 scripts/smoke-registry.py "$address" > "$RUNNER_TEMP/binwake-fixture-registry.log" 2>&1 &
+          pid=$!
+          echo "registry_pid=$pid" >> "$GITHUB_ENV"
+          for i in {1..100}; do [[ -s "$address" ]] && break; kill -0 "$pid"; sleep 0.05; done
+          [[ -s "$address" ]]
+          echo "image=$(cat "$address")" >> "$GITHUB_OUTPUT"
+      - name: Compatible image
+        id: pass
+        uses: ./
+        with:
+          image: ${{ steps.registry.outputs.image }}:pass
+      - name: Wrong architecture must fail
+        id: fail
+        continue-on-error: true
+        uses: ./
+        with:
+          image: ${{ steps.registry.outputs.image }}:fail
+      - name: Incomplete inspection must fail closed
+        id: incomplete
+        continue-on-error: true
+        uses: ./
+        with:
+          image: ${{ steps.registry.outputs.image }}:inconclusive
+      - name: Assert actual action outcomes
+        env:
+          PASS_EXIT: ${{ steps.pass.outputs.exit-code }}
+          FAIL_EXIT: ${{ steps.fail.outputs.exit-code }}
+          INCOMPLETE_EXIT: ${{ steps.incomplete.outputs.exit-code }}
+          FAIL_OUTCOME: ${{ steps.fail.outcome }}
+          INCOMPLETE_OUTCOME: ${{ steps.incomplete.outcome }}
+          PASS_REPORT: ${{ steps.pass.outputs.report }}
+          FAIL_REPORT: ${{ steps.fail.outputs.report }}
+          INCOMPLETE_REPORT: ${{ steps.incomplete.outputs.report }}
+        run: |
+          [[ "$PASS_EXIT" == '0' && "$FAIL_EXIT" == '1' && "$INCOMPLETE_EXIT" == '2' ]]
+          [[ "$FAIL_OUTCOME" == 'failure' && "$INCOMPLETE_OUTCOME" == 'failure' ]]
+          python3 - "$PASS_REPORT" "$FAIL_REPORT" "$INCOMPLETE_REPORT" <<'PY'
+          import json,sys
+          for path,status in zip(sys.argv[1:], ("PASS","FAIL","INCONCLUSIVE")):
+              with open(path) as report:
+                  assert json.load(report)["status"] == status
+          PY
+      - name: Stop fixture registry
+        if: always()
+        run: |
+          if [[ -n "${registry_pid:-}" ]]; then kill "$registry_pid" 2>/dev/null || true; fi
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, action-smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: binwake-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Release only a new version after all gates pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(cat VERSION)"
+          [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if gh release view "$version" > /dev/null 2>&1; then
+            echo "$version is already released; existing release is unchanged."
+            exit 0
+          fi
+          bash scripts/build-release.sh "$version"
+          (cd dist && sha256sum -c checksums.txt)
+          # Create the tag at the exact commit that passed both jobs.
+          gh release create "$version" dist/*.tar.gz dist/checksums.txt --target "$GITHUB_SHA" --generate-notes
