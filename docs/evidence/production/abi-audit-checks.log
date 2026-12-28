@@ -1,0 +1,10 @@
+ok  	binwake/cmd/binwake	1.040s
+ok  	binwake/internal/binwake	4.446s
+fuzz: elapsed: 0s, gathering baseline coverage: 0/22 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 22/22 completed, now fuzzing with 2 workers
+fuzz: elapsed: 3s, execs: 15342 (5114/sec), new interesting: 1 (total: 23)
+fuzz: elapsed: 6s, execs: 15342 (0/sec), new interesting: 1 (total: 23)
+fuzz: elapsed: 9s, execs: 15342 (0/sec), new interesting: 1 (total: 23)
+fuzz: elapsed: 9s, execs: 15342 (0/sec), new interesting: 1 (total: 23)
+PASS
+ok  	binwake/internal/binwake	9.028s
