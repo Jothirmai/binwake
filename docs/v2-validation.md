@@ -33,6 +33,25 @@ See [recorded results and timings](evidence/v2/summary.json). Wall time includes
 registry transfer and is not a pure scanner performance measurement. Peak RSS
 is the Linux per-process high-water mark. A static PASS is not a runtime test.
 
+## Alpine musl multi-platform control
+
+The additional public Alpine 3.23 OCI index was first resolved to an immutable
+digest and then inspected again by digest using the v2.0.0 candidate binary:
+
+`docker.io/library/alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2`
+
+```sh
+binwake check --dependencies --shell-delegation \
+  --require-platforms linux/amd64,linux/arm64 --format json \
+  docker.io/library/alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
+```
+
+Both selected Linux AMD64 and ARM64 results were PASS; explicitly identified
+non-runtime artifacts and out-of-scope architectures were SKIPPED. See
+[complete pinned report](evidence/v2/alpine-both.json). This confirms the modeled
+musl startup-chain behavior for this immutable image, not arbitrary musl
+configurations or runtime success.
+
 ## Local synthetic benchmark
 
 ```sh

@@ -10,7 +10,7 @@ code, adding a daemon, or implying full runtime readiness.
 | 3 — ABI and symbol versions | Native ELF class, byte order and OS/ABI checks; GNU version-definition verification on glibc providers. |
 | 4 — Shell delegation | Opt-in, bounded literal unconditional exec grammar; never executes arbitrary scripts. |
 | 5 — Policy and graph | Required native platform list, additive process-aware dependency edges, CLI and Action inputs. |
-| 6 — Evidence | Regression fixtures, fuzzing, native compiled ELF controls, CLI and Action smoke tests, four pinned public images, and local benchmark. |
+| 6 — Evidence | Regression fixtures, fuzzing, native compiled ELF controls, CLI and Action smoke tests, five pinned public images (six selected architecture results), and local benchmark. |
 
 ## Deliberately bounded or unresolved behavior
 
