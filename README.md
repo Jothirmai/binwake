@@ -6,6 +6,50 @@ Binwake is a read-only CI check for published container images. It compares each
 
 Unlike image format validation or a file-existence assertion, Binwake can distinguish an executable built for the wrong CPU from a compatible one. It is complementary to vulnerability scanners, Tare dependency checks, and native container smoke tests.
 
+[GitHub Marketplace](https://github.com/marketplace/actions/binwake) · [v1.0.1 downloads](https://github.com/Jothirmai/binwake/releases/tag/v1.0.1) · [Validation evidence](docs/validation.md)
+
+## Try Binwake without changing your release pipeline
+
+Save this as `.github/workflows/binwake-trial.yml` on your repository's default branch. Open **Actions → Try Binwake → Run workflow**. The default input is a known passing ARM64 control; the workflow only reads the image and does not deploy anything.
+
+```yaml
+name: Try Binwake
+on:
+  workflow_dispatch:
+    inputs:
+      image:
+        description: Public or authorized image reference (prefer a digest)
+        required: true
+        type: string
+        default: docker.io/calico/istio-ztunnel@sha256:067c56226281b6324e2ab8a1716bce3b1d04ee9949704244e6a2a55a53b3f862
+      platform:
+        description: Platform to inspect
+        type: choice
+        default: linux/arm64
+        options:
+          - linux/arm64
+          - linux/amd64
+          - all
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check startup compatibility
+        uses: Jothirmai/binwake@1ad5f317eb7a62f32be21cd5a1ffe956df145e22 # v1.0.1
+        with:
+          image: ${{ inputs.image }}
+          platform: ${{ inputs.platform }}
+```
+
+For this known negative control, keep `linux/arm64` and change the image to `docker.io/calico/istio-ztunnel@sha256:5e5f9bef82e16e38833ddd37f92d14bcb232c7538e237cb87362380331294ea5`. The expected job failure is `ARCH_MISMATCH`; the corrected control is expected to pass. Both were checked with v1.0.1 against cached immutable OCI layouts. Remote pulls still depend on registry availability.
+
+Then try an image your team is authorized to inspect. The action prints a JSON report to the job log. For private registries, configure your own registry sign-in first. The trial is opt-in, not a production gate: retain native runtime smoke tests, and explicitly check each required platform before making Binwake blocking.
+
+Found a false positive, unexpected result, or useful integration? [Open an issue](https://github.com/Jothirmai/binwake/issues/new) with the version, requested platform, and a **redacted** report. Do not share credentials or private image details. Reporting usage is voluntary.
+
 ## Install
 
 Download the Linux AMD64 or ARM64 release archive, verify the published SHA-256 checksum, and extract `binwake` somewhere on your PATH.
