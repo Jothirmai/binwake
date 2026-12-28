@@ -15,7 +15,7 @@ for arch in amd64 arm64; do
     -ldflags "-s -w -X main.version=$version" -o "$stage/binwake" ./cmd/binwake
   cp README.md LICENSE THIRD_PARTY_NOTICES.txt "$stage/"
   mkdir -p "$stage/docs"
-  cp docs/validation.md docs/contributing.md "$stage/docs/"
+  cp docs/validation.md docs/contributing.md docs/startup-contract.md docs/ci-integrations.md docs/v3-validation.md "$stage/docs/"
   tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -C "$stage" binwake README.md LICENSE THIRD_PARTY_NOTICES.txt docs | gzip -n > "dist/binwake-${version}-linux-${arch}.tar.gz"
 done
 (cd dist && sha256sum "binwake-${version}-linux-amd64.tar.gz" "binwake-${version}-linux-arm64.tar.gz" > checksums.txt)

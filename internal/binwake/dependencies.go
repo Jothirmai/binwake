@@ -50,7 +50,15 @@ func (f *filesystem) checkDependencies(config *v1.ConfigFile, arch, wd string, r
 			}
 			return issue(Unknown, "LIBRARY_METADATA_INCOMPLETE", msg, step.Path)
 		}
+		if f.options.ABI {
+			if fail := checkCPU(n.abi, f.options.AMD64Level, step.Path); fail != nil {
+				return fail
+			}
+		}
 		if n.exe.interpreter == "" && len(n.dyn.needed) == 0 {
+			if f.options.ABI && n.dyn.object.dynamic && len(n.abi.imports) > 0 {
+				return issue(Unknown, "ABI_LOADER_UNSUPPORTED", "Dynamic object without modeled loader has required symbols", step.Path)
+			}
 			continue
 		}
 		d := dependencyResolver{fs: f, r: r, arch: arch, wd: wd, env: env,
@@ -191,6 +199,9 @@ func (d *dependencyResolver) walk(root string, n *node, loader string, ln *node)
 			}
 		}
 	}
+	if d.fs.options.ABI {
+		return d.checkABI(order)
+	}
 	return nil
 }
 
@@ -244,7 +255,7 @@ func (d *dependencyResolver) find(parent string, info *dynamicInfo, name string)
 		x, n, err := d.fs.resolve(p, false)
 		if err != nil {
 			if errors.Is(err, errMissing) || errors.Is(err, errNotDir) || errors.Is(err, errLoop) {
-				return "", nil, issue(Fail, "LIBRARY_MISSING", "Explicit DT_NEEDED path cannot be opened: "+name, parent)
+				return "", nil, d.fs.withRemoval(issue(Fail, "LIBRARY_MISSING", "Explicit DT_NEEDED path cannot be opened: "+name, parent), p, x)
 			}
 			return unknown("Explicit dependency path could not be resolved")
 		}

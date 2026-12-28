@@ -17,11 +17,13 @@ const (
 )
 
 type Finding struct {
-	Code     string `json:"code"`
-	Message  string `json:"message"`
-	Path     string `json:"path,omitempty"`
-	Expected string `json:"expected,omitempty"`
-	Actual   string `json:"actual,omitempty"`
+	Code          string `json:"code"`
+	Message       string `json:"message"`
+	Path          string `json:"path,omitempty"`
+	Expected      string `json:"expected,omitempty"`
+	Actual        string `json:"actual,omitempty"`
+	Target        string `json:"target,omitempty"`
+	EvidenceLayer string `json:"evidence_layer,omitempty"`
 }
 type Step struct {
 	Role         string `json:"role"`
@@ -45,12 +47,15 @@ type Result struct {
 	UncompressedBytes int64     `json:"uncompressed_bytes,omitempty"`
 }
 type Report struct {
+	ToolVersion       string   `json:"tool_version,omitempty"`
 	SchemaVersion     int      `json:"schema_version"`
 	Image             string   `json:"image"`
 	RootDigest        string   `json:"root_digest,omitempty"`
 	Status            Status   `json:"status"`
 	Results           []Result `json:"results"`
 	RequiredPlatforms []string `json:"required_platforms,omitempty"`
+	PolicyHash        string   `json:"policy_hash,omitempty"`
+	ContractHash      string   `json:"contract_hash,omitempty"`
 	Checks            []string `json:"checks,omitempty"`
 }
 
@@ -96,17 +101,51 @@ type Options struct {
 	MaxUncompressed  int64
 	MaxEntries       int
 	MaxImages        int
-	Dependencies     bool   // opt-in static DT_NEEDED validation
-	ShellDelegation  bool   // opt-in literal shell delegation
-	RequirePlatforms string // comma-separated native platforms
+	ABI              bool        // opt-in dynamic symbol inventory and declared CPU requirements
+	AMD64Level       int         // declared target ISA level (1-4; zero means unspecified)
+	Plugins          string      // comma-separated declared plugin objects
+	PluginLoader     string      // explicit loader path for independent plugin model
+	ArchiveStrict    bool        // require every JAR member to match target, including fat JARs
+	Scope            string      // comma-separated absolute directories or paths
+	Permissions      bool        // check explicit numeric launch identity
+	Deployment       *Deployment // optional normalized workload launch context
+	Parallel         int         // maximum concurrent platform scans (1-4)
+	Cache            *LayerCache // bounded per-scan verified layer metadata cache
+	Dependencies     bool        // opt-in static DT_NEEDED validation
+	ShellDelegation  bool        // opt-in literal shell delegation
+	RequirePlatforms string      // comma-separated native platforms
 }
 
 func DefaultOptions() Options {
-	return Options{Platform: "all", MaxCompressed: 512 << 20, MaxUncompressed: 2 << 30, MaxEntries: 250000, MaxImages: 32}
+	return Options{Platform: "all", MaxCompressed: 512 << 20, MaxUncompressed: 2 << 30, MaxEntries: 250000, MaxImages: 32, Parallel: 1}
 }
 func (o Options) Validate() error {
 	if o.Platform != "all" && o.Platform != "linux/amd64" && o.Platform != "linux/arm64" {
 		return errors.New("platform must be all, linux/amd64, or linux/arm64")
+	}
+	if o.ABI && !o.Dependencies {
+		return errors.New("ABI validation requires --dependencies")
+	}
+	if o.AMD64Level < 0 || o.AMD64Level > 4 || o.AMD64Level != 0 && !o.ABI {
+		return errors.New("amd64-level requires ABI validation and must be 1-4")
+	}
+	if o.Parallel < 1 || o.Parallel > 4 {
+		return errors.New("parallel must be 1-4")
+	}
+	if _, err := scopePaths(o.Plugins); err != nil {
+		return err
+	}
+	if (o.Plugins == "") != (o.PluginLoader == "") || o.Plugins != "" && (!o.Dependencies || !strings.HasPrefix(o.PluginLoader, "/") || strings.ContainsAny(o.PluginLoader, "\x00\r\n")) {
+		return errors.New("plugins require dependencies and an explicit absolute plugin-loader")
+	}
+	if o.ArchiveStrict && o.Scope == "" {
+		return errors.New("strict archive architecture requires --scope")
+	}
+	if _, err := scopePaths(o.Scope); err != nil {
+		return err
+	}
+	if o.Deployment != nil && o.Command != "" {
+		return errors.New("deployment context and command override cannot be combined")
 	}
 	if _, err := o.required(); err != nil {
 		return err

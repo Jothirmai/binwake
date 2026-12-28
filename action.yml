@@ -16,6 +16,39 @@ inputs:
   dependencies:
     description: Inspect bounded ELF shared-library dependency chains (experimental).
     default: 'false'
+  abi:
+    description: Verify relocation-referenced symbol availability and declared CPU requirements.
+    default: 'false'
+  amd64-level:
+    description: Optional declared x86-64 ISA level (1-4).
+    default: ''
+  scope:
+    description: Comma-separated absolute image paths for expanded ELF inspection.
+    default: ''
+  plugins:
+    description: Comma-separated declared native plugin paths.
+    default: ''
+  plugin-loader:
+    description: Absolute image loader for the independent plugin dependency model.
+    default: ''
+  strict-archive-architecture:
+    description: Require every scoped JAR native member to match the target architecture.
+    default: 'false'
+  permissions:
+    description: Check known launch identity and file mode bits.
+    default: 'false'
+  deployment:
+    description: Rendered Kubernetes YAML or JSON path relative to the workspace.
+    default: ''
+  container:
+    description: Name of the workload container to inspect.
+    default: ''
+  cache:
+    description: Reuse verified layer evidence within this scan.
+    default: 'false'
+  parallel:
+    description: Bounded concurrent platform scans (1-4).
+    default: '1'
   shell-delegation:
     description: Inspect bounded literal shell exec delegation.
     default: 'false'
@@ -41,6 +74,15 @@ outputs:
   report:
     description: Absolute path to JSON report on the runner
     value: ${{ steps.scan.outputs.report }}
+  binary:
+    description: Absolute path to the versioned runner binary (for predicate/signing commands).
+    value: ${{ steps.scan.outputs.binary }}
+  junit:
+    description: Absolute path to JUnit XML report.
+    value: ${{ steps.scan.outputs.junit }}
+  sarif:
+    description: Absolute path to SARIF report.
+    value: ${{ steps.scan.outputs.sarif }}
   exit-code:
     description: '0 pass, 1 confirmed failure, 2 incomplete'
     value: ${{ steps.scan.outputs.exit-code }}
@@ -59,6 +101,17 @@ runs:
         BINWAKE_PLATFORM: ${{ inputs.platform }}
         BINWAKE_COMMAND: ${{ inputs.command }}
         BINWAKE_DEPENDENCIES: ${{ inputs.dependencies }}
+        BINWAKE_ABI: ${{ inputs.abi }}
+        BINWAKE_AMD64_LEVEL: ${{ inputs.amd64-level }}
+        BINWAKE_SCOPE: ${{ inputs.scope }}
+        BINWAKE_PLUGINS: ${{ inputs.plugins }}
+        BINWAKE_PLUGIN_LOADER: ${{ inputs.plugin-loader }}
+        BINWAKE_ARCHIVE_STRICT: ${{ inputs.strict-archive-architecture }}
+        BINWAKE_PERMISSIONS: ${{ inputs.permissions }}
+        BINWAKE_DEPLOYMENT: ${{ inputs.deployment }}
+        BINWAKE_CONTAINER: ${{ inputs.container }}
+        BINWAKE_CACHE: ${{ inputs.cache }}
+        BINWAKE_PARALLEL: ${{ inputs.parallel }}
         BINWAKE_SHELL_DELEGATION: ${{ inputs.shell-delegation }}
         BINWAKE_REQUIRE_PLATFORMS: ${{ inputs.require-platforms }}
         BINWAKE_TIMEOUT: ${{ inputs.timeout }}
@@ -73,8 +126,24 @@ runs:
         binary="$work/binwake"
         export GOTOOLCHAIN=local
         cd "$GITHUB_ACTION_PATH"
-        CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -o "$binary" ./cmd/binwake
-        args=(check --format json --platform "$BINWAKE_PLATFORM" --timeout "$BINWAKE_TIMEOUT")
+        source_version="source-$({ sha256sum go.mod go.sum; find cmd internal -type f -name '*.go' -print0 | sort -z | xargs -0 sha256sum; } | sha256sum | cut -d ' ' -f1)"
+        CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags "-X main.version=$source_version" -o "$binary" ./cmd/binwake
+        args=(check --format json --platform "$BINWAKE_PLATFORM" --timeout "$BINWAKE_TIMEOUT" --parallel "$BINWAKE_PARALLEL")
+        for opt in ABI ARCHIVE_STRICT PERMISSIONS CACHE; do
+          var="BINWAKE_$opt"
+          case "$opt" in ABI) flag=abi;; ARCHIVE_STRICT) flag=strict-archive-architecture;; PERMISSIONS) flag=permissions;; CACHE) flag=cache;; esac
+          case "${!var}" in true) args+=("--$flag");; false);; *) echo "$flag must be true or false" >&2; exit 2;; esac
+        done
+        if [[ -n "$BINWAKE_AMD64_LEVEL" ]]; then args+=(--amd64-level "$BINWAKE_AMD64_LEVEL"); fi
+        if [[ -n "$BINWAKE_SCOPE" ]]; then args+=(--scope "$BINWAKE_SCOPE"); fi
+        if [[ -n "$BINWAKE_PLUGINS" ]]; then args+=(--plugins "$BINWAKE_PLUGINS"); fi
+        if [[ -n "$BINWAKE_PLUGIN_LOADER" ]]; then args+=(--plugin-loader "$BINWAKE_PLUGIN_LOADER"); fi
+        if [[ -n "$BINWAKE_DEPLOYMENT" ]]; then
+          deployment="$BINWAKE_DEPLOYMENT"
+          if [[ "$deployment" != /* ]]; then deployment="$GITHUB_WORKSPACE/$deployment"; fi
+          args+=(--deployment "$deployment")
+        fi
+        if [[ -n "$BINWAKE_CONTAINER" ]]; then args+=(--container "$BINWAKE_CONTAINER"); fi
         case "$BINWAKE_DEPENDENCIES" in
           true) args+=(--dependencies) ;;
           false) ;;
@@ -96,5 +165,26 @@ runs:
         status=$?
         set -e
         cat "$report"
-        printf 'report=%s\nexit-code=%s\n' "$report" "$status" >> "$GITHUB_OUTPUT"
+        printf 'report=%s\nexit-code=%s\nbinary=%s\n' "$report" "$status" "$binary" >> "$GITHUB_OUTPUT"
+        junit="$work/report.xml"
+        sarif="$work/report.sarif"
+        "$binary" render --report "$report" --format junit > "$junit"
+        "$binary" render --report "$report" --format sarif > "$sarif"
+        printf 'junit=%s\nsarif=%s\n' "$junit" "$sarif" >> "$GITHUB_OUTPUT"
+        python3 - "$report" <<'PY'
+        import json, os, re, sys
+        data=json.load(open(sys.argv[1]))
+        def safe(value):
+            return re.sub(r"[^A-Za-z0-9_./:-]", "?", str(value))[:128]
+        lines=["## Binwake compatibility", "", "**Status:** "+safe(data["status"]), "",
+               "| Platform | Status | Findings |", "|---|---|---|"]
+        for x in data["results"]:
+            codes=", ".join(safe(f["code"]) for f in x["findings"])
+            lines.append("| "+safe(x["platform"])+" | "+safe(x["status"])+" | "+codes+" |")
+            if x["status"] in ("FAIL", "INCONCLUSIVE"):
+                print("::"+("error" if x["status"]=="FAIL" else "warning")+"::Binwake "+safe(x["platform"])+" "+codes)
+        if os.environ.get("GITHUB_STEP_SUMMARY"):
+            with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+                f.write("\n".join(lines)+"\n")
+        PY
         exit "$status"

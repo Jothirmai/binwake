@@ -22,6 +22,8 @@ type dynamicInfo struct {
 	problem                string
 	requirements           []versionRequirement
 	versions               map[string]bool
+	versionIndices         map[uint16]string
+	requirementIndices     map[uint16]string
 	defaultDirs            []string
 }
 
@@ -39,7 +41,7 @@ func (d dynamicInfo) cost() int64 {
 	for v := range d.versions {
 		n += 64 + len(v)
 	}
-	return int64(n)
+	return int64(n + 64*(len(d.versionIndices)+len(d.requirementIndices)))
 }
 
 // Decode dynamic metadata from program headers, not section headers (which

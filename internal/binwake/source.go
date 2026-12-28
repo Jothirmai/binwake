@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -23,6 +24,7 @@ type scanner struct {
 	count     int
 	visited   int
 	exhausted bool
+	jobs      []imageTask
 }
 
 // Scan accepts a normal registry image reference or an OCI layout directory.
@@ -33,11 +35,34 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 		label = "oci-layout:" + layoutDir
 	}
 	r := Report{SchemaVersion: 1, Image: label, Results: []Result{}}
+	// Hash semantic check options; execution strategy/cache do not affect policy.
+	policy := o
+	policy.Cache = nil
+	policy.Parallel = 0
+	policy.Deployment = nil
+	policyBytes, _ := json.Marshal(policy)
+	r.PolicyHash = shaBytes(policyBytes)
 	s := scanner{ctx: ctx, o: o, report: &r}
-	if o.Dependencies || o.ShellDelegation || o.RequirePlatforms != "" {
+	if o.Dependencies || o.ShellDelegation || o.RequirePlatforms != "" || o.Scope != "" || o.Permissions || o.Deployment != nil {
 		r.Checks = []string{"startup"}
 		if o.Dependencies {
 			r.Checks = append(r.Checks, "dependencies", "gnu-versions")
+		}
+		if o.ABI {
+			r.Checks = append(r.Checks, "symbol-availability", "declared-amd64-isa")
+		}
+		if o.Plugins != "" {
+			r.Checks = append(r.Checks, "declared-plugins")
+		}
+		if o.Scope != "" {
+			r.Checks = append(r.Checks, "scope-architecture")
+		}
+		if o.Permissions || o.Deployment != nil {
+			r.Checks = append(r.Checks, "launch-permissions")
+		}
+		if o.Deployment != nil {
+			r.Checks = append(r.Checks, "deployment-context")
+			r.ContractHash = o.Deployment.Hash
 		}
 		if o.ShellDelegation {
 			r.Checks = append(r.Checks, "shell-delegation")
@@ -47,6 +72,7 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 		}
 	}
 	finish := func() Report {
+		s.completeJobs()
 		required, _ := o.required()
 		r.applyRequired(required)
 		r.finish()
@@ -106,7 +132,7 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 			if e != nil {
 				s.error("", r.RootDigest, e)
 			} else {
-				s.image(img, d.Digest, d.Size, nil)
+				s.dispatch(img, d.Digest, d.Size, nil)
 			}
 		} else {
 			s.add(result("", r.RootDigest, Unknown, "UNSUPPORTED_MANIFEST", "Unsupported manifest media type "+string(d.MediaType)))
@@ -231,7 +257,7 @@ func (s *scanner) index(idx v1.ImageIndex, digest v1.Hash, size int64, depth int
 			if e != nil {
 				s.error(p, d.Digest.String(), e)
 			} else {
-				s.image(img, d.Digest, d.Size, d.Platform)
+				s.dispatch(img, d.Digest, d.Size, d.Platform)
 			}
 		} else {
 			s.add(result(p, d.Digest.String(), Unknown, "UNSUPPORTED_DESCRIPTOR", "Unsupported index child media type "+string(d.MediaType)))
@@ -313,7 +339,7 @@ func (s *scanner) image(img v1.Image, digest v1.Hash, size int64, expected *v1.P
 			return
 		}
 	}
-	if s.o.Command == "" && len(cfg.Config.Entrypoint) == 0 && len(cfg.Config.Cmd) == 0 {
+	if s.o.Deployment == nil && s.o.Command == "" && len(cfg.Config.Entrypoint) == 0 && len(cfg.Config.Cmd) == 0 {
 		s.add(result(p, d, Unknown, "NO_STARTUP", "Image has no default command; use --command."))
 		return
 	}
@@ -323,6 +349,76 @@ func (s *scanner) image(img v1.Image, digest v1.Hash, size int64, expected *v1.P
 		s.add(r)
 		return
 	}
+	if s.o.Deployment != nil {
+		if failure := s.o.Deployment.apply(&cfg, p, s.report.RootDigest); failure != nil {
+			r.Status = failure.status
+			r.Findings = append(r.Findings, failure.finding)
+			s.add(r)
+			return
+		}
+	}
+	f.recordAccess = s.o.Permissions || s.o.Deployment != nil
 	f.check(&cfg, strings.TrimPrefix(p, "linux/"), s.o.Command, &r)
+	if r.Status == Pass && s.o.Plugins != "" {
+		f.checkDeclaredPlugins(&cfg, strings.TrimPrefix(p, "linux/"), &r)
+	}
+	if r.Status == Pass && (s.o.Permissions || s.o.Deployment != nil) {
+		wd := cfg.Config.WorkingDir
+		if wd == "" {
+			wd = "/"
+		}
+		if failure := f.checkPermissions(&cfg, wd, &r); failure != nil {
+			r.Status = failure.status
+			r.Findings = append(r.Findings, failure.finding)
+		}
+	}
+	f.inspectScope(&cfg, strings.TrimPrefix(p, "linux/"), &r)
 	s.add(r)
+}
+
+type imageTask struct {
+	image    v1.Image
+	digest   v1.Hash
+	size     int64
+	platform *v1.Platform
+	slot     int
+}
+
+func (s *scanner) dispatch(img v1.Image, d v1.Hash, size int64, p *v1.Platform) {
+	if s.o.Parallel <= 1 {
+		s.image(img, d, size, p)
+		return
+	}
+	slot := len(s.report.Results)
+	s.report.Results = append(s.report.Results, Result{})
+	s.jobs = append(s.jobs, imageTask{img, d, size, p, slot})
+}
+func (s *scanner) completeJobs() {
+	if len(s.jobs) == 0 {
+		return
+	}
+	tasks := make(chan imageTask, len(s.jobs))
+	for _, j := range s.jobs {
+		tasks <- j
+	}
+	close(tasks)
+	var wg sync.WaitGroup
+	for i := 0; i < min(s.o.Parallel, len(s.jobs)); i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range tasks {
+				r := Report{RootDigest: s.report.RootDigest}
+				child := scanner{ctx: s.ctx, o: s.o, report: &r}
+				child.image(j.image, j.digest, j.size, j.platform)
+				if len(r.Results) != 1 {
+					s.report.Results[j.slot] = result(platformName(j.platform), j.digest.String(), Unknown, "INSPECTION_ERROR", "Unexpected parallel result count")
+				} else {
+					s.report.Results[j.slot] = r.Results[0]
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	s.jobs = nil
 }

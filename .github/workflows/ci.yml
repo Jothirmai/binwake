@@ -23,6 +23,9 @@ jobs:
       - run: go test ./internal/binwake -run '^$' -fuzz FuzzInspectHeader -fuzztime 10s -parallel 2
       - run: go test ./internal/binwake -run '^$' -fuzz FuzzInspectDynamic -fuzztime 10s -parallel 2
       - run: go test ./internal/binwake -run '^$' -fuzz FuzzLoaderCache -fuzztime 10s -parallel 2
+      - run: go test ./internal/binwake -run '^$' -fuzz FuzzInspectABI -fuzztime 10s -parallel 2
+      - run: go test ./internal/binwake -run '^$' -fuzz FuzzArchive -fuzztime 10s -parallel 2
+      - run: go test ./internal/binwake -run '^$' -fuzz FuzzDeployment -fuzztime 10s -parallel 2
       - name: Build and verify native release executable
         run: |
           bash scripts/build-release.sh v0.0.0-ci
@@ -32,7 +35,9 @@ jobs:
           tar -xzf "dist/binwake-v0.0.0-ci-linux-$arch.tar.gz" -C "$RUNNER_TEMP/release-smoke"
           "$RUNNER_TEMP/release-smoke/binwake" version
           bash scripts/smoke-release.sh "$RUNNER_TEMP/release-smoke/binwake"
-          bash scripts/verify-native-elf.sh "$RUNNER_TEMP/release-smoke/binwake"
+          bash scripts/smoke-contract.sh "$RUNNER_TEMP/release-smoke/binwake"
+          BINWAKE_NATIVE_ORACLE=1 bash scripts/verify-native-elf.sh "$RUNNER_TEMP/release-smoke/binwake"
+          python3 scripts/benchmark-contract.py --binwake "$RUNNER_TEMP/release-smoke/binwake" --repeat 2 --output "$RUNNER_TEMP/contract-benchmark.json"
   action-smoke:
     runs-on: ubuntu-latest
     steps:
@@ -59,6 +64,29 @@ jobs:
         with:
           image: ${{ steps.registry.outputs.image }}:dependencies-pass
           dependencies: 'true'
+      - name: Startup contract static pass and reports
+        id: contract
+        uses: ./
+        with:
+          image: ${{ steps.registry.outputs.image }}:pass
+          abi: 'true'
+          scope: '/'
+          permissions: 'true'
+          cache: 'true'
+          parallel: '2'
+      - name: Verify contract reports
+        env:
+          REPORT: ${{ steps.contract.outputs.report }}
+          JUNIT: ${{ steps.contract.outputs.junit }}
+          SARIF: ${{ steps.contract.outputs.sarif }}
+        run: |
+          python3 - "$REPORT" "$JUNIT" "$SARIF" <<'PY'
+          import json, sys, xml.etree.ElementTree as ET
+          r=json.load(open(sys.argv[1]))
+          assert r["status"]=="PASS" and "symbol-availability" in r["checks"] and "scope-architecture" in r["checks"]
+          assert ET.parse(sys.argv[2]).getroot().attrib["failures"]=="0"
+          assert json.load(open(sys.argv[3]))["version"]=="2.1.0"
+          PY
       - name: Missing dependency must fail
         id: dependencies-fail
         continue-on-error: true

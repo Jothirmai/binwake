@@ -8,6 +8,19 @@ Unlike image format validation or a file-existence assertion, Binwake can distin
 
 [GitHub Marketplace](https://github.com/marketplace/actions/binwake) · [v1.0.1 downloads](https://github.com/Jothirmai/binwake/releases/tag/v1.0.1) · [Validation evidence](docs/validation.md)
 
+## Startup compatibility contract (development branch)
+
+The development candidate adds opt-in relocation-symbol and declared CPU ISA
+checks, scoped ELF/JAR inspection, declared plugin dependency roots, rendered
+Kubernetes launch context and permission checks, evidence-based image
+comparisons, signed reports, a digest-only Kubernetes admission gate, bounded
+parallel inspection, and JUnit/SARIF output. The stable Marketplace release
+linked above does not include these development features yet.
+
+See the [startup contract guide](docs/startup-contract.md), [CI integrations](docs/ci-integrations.md)
+and [validation evidence](docs/v3-validation.md). Existing v1 checks and exit
+codes remain the defaults; select additional checks explicitly.
+
 ## Try Binwake without changing your release pipeline
 
 Save this as `.github/workflows/binwake-trial.yml` on your repository's default branch. Open **Actions → Try Binwake → Run workflow**. The default input is a known passing ARM64 control; the workflow only reads the image and does not deploy anything.

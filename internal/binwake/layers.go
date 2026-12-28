@@ -26,6 +26,8 @@ func (c contextReader) Read(p []byte) (int, error) {
 	}
 	return c.r.Read(p)
 }
+func shaBytes(data []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(data)) }
+
 func checkDigest(want v1.Hash, data []byte) error {
 	got := fmt.Sprintf("sha256:%x", sha256.Sum256(data))
 	if want.Algorithm != "sha256" || got != want.String() {
@@ -34,7 +36,7 @@ func checkDigest(want v1.Hash, data []byte) error {
 	return nil
 }
 
-func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.Hash, maxRaw int64, maxEntries int, metadataLeft *int64, dependencies, shellDelegation bool) (entries []layerEntry, rawBytes int64, err error) {
+func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.Hash, maxRaw int64, maxEntries int, metadataLeft *int64, dependencies, shellDelegation bool, o Options) (entries []layerEntry, rawBytes int64, err error) {
 	if desc.Size < 0 || desc.Digest.Algorithm != "sha256" || diff.Algorithm != "sha256" {
 		return nil, 0, fmt.Errorf("unsupported layer descriptor or digest")
 	}
@@ -92,7 +94,13 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 			if h.Typeflag != tar.TypeDir {
 				return nil, 0, fmt.Errorf("non-directory root tar entry")
 			}
-			entries = append(entries, layerEntry{name: name, n: &node{kind: tar.TypeDir}})
+			root := &node{kind: tar.TypeDir, mode: h.Mode, uid: h.Uid, gid: h.Gid, layer: desc.Digest.String()}
+			for key := range h.PAXRecords {
+				if strings.Contains(key, "acl") {
+					root.acl = true
+				}
+			}
+			entries = append(entries, layerEntry{name: name, n: root})
 			continue
 		}
 		bn := path.Base(name)
@@ -100,7 +108,7 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 			return nil, 0, fmt.Errorf("invalid or nonempty OCI whiteout")
 		}
 		if bn == ".wh..wh..opq" {
-			entries = append(entries, layerEntry{name: path.Dir(name), opaque: true})
+			entries = append(entries, layerEntry{name: path.Dir(name), opaque: true, removalLayer: desc.Digest.String()})
 			continue
 		}
 		if strings.HasPrefix(bn, ".wh.") {
@@ -108,11 +116,14 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 			if target == "" || target == "." || target == ".." {
 				return nil, 0, fmt.Errorf("invalid whiteout")
 			}
-			entries = append(entries, layerEntry{name: path.Join(path.Dir(name), target), whiteout: true})
+			entries = append(entries, layerEntry{name: path.Join(path.Dir(name), target), whiteout: true, removalLayer: desc.Digest.String()})
 			continue
 		}
-		n := &node{kind: h.Typeflag, mode: h.Mode, link: h.Linkname, layer: desc.Digest.String()}
+		n := &node{kind: h.Typeflag, mode: h.Mode, uid: h.Uid, gid: h.Gid, link: h.Linkname, layer: desc.Digest.String()}
 		for key := range h.PAXRecords {
+			if strings.Contains(key, "acl") || strings.Contains(key, "posix_acl") {
+				n.acl = true
+			}
 			if key == "SCHILY.xattr.security.capability" || key == "LIBARCHIVE.xattr.security.capability" {
 				n.secureExec = true
 			}
@@ -160,7 +171,7 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 			}
 			if dependencies && n.exe.format == "ELF" {
 				object := elfObjectHeader(head, h.Size, false)
-				if (object.dynamic || object.uncertain) && h.Size > int64(len(head)) {
+				if (o.ABI || object.dynamic || object.uncertain) && h.Size > int64(len(head)) {
 					// Keep only one bounded ELF prefix in memory at a time.
 					end := min(h.Size, dynamicPrefixLimit)
 					extra := make([]byte, int(end)-len(head))
@@ -176,6 +187,29 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 					return nil, 0, fmt.Errorf("ELF dependency metadata budget exceeded")
 				}
 				n.dyn = &info
+				if o.ABI {
+					a := inspectABI(head, h.Size, info)
+					n.abi = &a
+					*metadataLeft -= a.cost()
+					if *metadataLeft < 0 {
+						return nil, 0, fmt.Errorf("ABI metadata budget exceeded")
+					}
+				}
+			}
+			if o.Scope != "" && archiveCandidate(name) {
+				if h.Size <= maxArchiveBytes && h.Size > int64(len(head)) {
+					extra := make([]byte, int(h.Size)-len(head))
+					if _, e = io.ReadFull(tr, extra); e != nil {
+						return nil, 0, e
+					}
+					head = append(head, extra...)
+				}
+				a := inspectArchive(head, h.Size)
+				n.archive = &a
+				*metadataLeft -= a.cost()
+				if *metadataLeft < 0 {
+					return nil, 0, fmt.Errorf("archive metadata budget exceeded")
+				}
 			}
 			// Hash startup candidates to provide exact reproducible evidence.
 			// For other files, tar.Next drains the remainder without retaining it.
@@ -233,11 +267,12 @@ func loadFS(ctx context.Context, img v1.Image, m *v1.Manifest, cfg *v1.ConfigFil
 		compressed += d.Size
 	}
 	fs := newFS(o.MaxEntries)
+	fs.options = o
 	fs.dependencies = o.Dependencies
 	fs.shellDelegation = o.ShellDelegation
 	var metadataBudget int64 = 64 << 20
 	var metadataLeft *int64
-	if o.Dependencies || o.ShellDelegation {
+	if o.Dependencies || o.ShellDelegation || o.Scope != "" {
 		metadataLeft = &metadataBudget
 	}
 	count := 0
@@ -248,11 +283,18 @@ func loadFS(ctx context.Context, img v1.Image, m *v1.Manifest, cfg *v1.ConfigFil
 		if count >= o.MaxEntries {
 			return nil, fmt.Errorf("entry limit exceeded")
 		}
-		l, err := img.LayerByDigest(d.Digest)
-		if err != nil {
-			return nil, err
+		var entries []layerEntry
+		var n int64
+		var err error
+		if o.Cache != nil {
+			entries, n, err = o.Cache.read(ctx, img, d, cfg.RootFS.DiffIDs[i], o.MaxUncompressed-r.UncompressedBytes, o.MaxEntries-count, metadataLeft, o)
+		} else {
+			var l v1.Layer
+			l, err = img.LayerByDigest(d.Digest)
+			if err == nil {
+				entries, n, err = readLayer(ctx, l, d, cfg.RootFS.DiffIDs[i], o.MaxUncompressed-r.UncompressedBytes, o.MaxEntries-count, metadataLeft, o.Dependencies, o.ShellDelegation, o)
+			}
 		}
-		entries, n, err := readLayer(ctx, l, d, cfg.RootFS.DiffIDs[i], o.MaxUncompressed-r.UncompressedBytes, o.MaxEntries-count, metadataLeft, o.Dependencies, o.ShellDelegation)
 		if err != nil {
 			return nil, fmt.Errorf("layer %s: %w", d.Digest, err)
 		}
