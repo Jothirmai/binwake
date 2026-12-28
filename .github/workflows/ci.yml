@@ -204,7 +204,7 @@ jobs:
           go-version: '1.27.5'
           cache: true
       - name: Build versioned native scanner
-        run: go build -mod=readonly -trimpath -ldflags '-X main.version=v0.0.0-ci' -o "$RUNNER_TEMP/binwake" ./cmd/binwake
+        run: CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags '-X main.version=v0.0.0-ci' -o "$RUNNER_TEMP/binwake" ./cmd/binwake
       - name: Native Docker differential runtime check
         run: bash scripts/smoke-runtime.sh "$RUNNER_TEMP/binwake"
       - name: Install pinned kind if not available

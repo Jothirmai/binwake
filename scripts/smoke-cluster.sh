@@ -8,9 +8,13 @@ cluster="binwake-test-$(python3 -c 'import secrets;print(secrets.token_hex(4))')
 export KUBECONFIG="$tmp/kubeconfig"
 cleanup(){ kind delete cluster --name "$cluster" >/dev/null 2>&1 || true; docker image rm "$cluster:local" >/dev/null 2>&1 || true; rm -rf "$tmp"; }
 trap cleanup EXIT
-for exe in kind kubectl helm docker openssl; do command -v "$exe" >/dev/null || { echo "$exe unavailable"; exit 2; }; done
+for exe in kind kubectl helm docker openssl readelf; do command -v "$exe" >/dev/null || { echo "$exe unavailable"; exit 2; }; done
 arch="$(go env GOARCH)"
 [[ "$arch" == amd64 || "$arch" == arm64 ]]
+if readelf -lW "$bin" | grep -qE '^[[:space:]]+INTERP[[:space:]]'; then
+  echo 'Scratch admission image requires a statically linked scanner (CGO_ENABLED=0)' >&2
+  exit 1
+fi
 kind create cluster --name "$cluster" --wait 120s --kubeconfig "$KUBECONFIG"
 mkdir -p "$tmp/image"
 cp "$bin" "$tmp/image/binwake"
@@ -61,7 +65,12 @@ kubectl -n binwake-system create secret generic binwake-public --from-file="$tmp
 kubectl -n binwake-system create secret tls binwake-tls --cert="$tmp/tls.crt" --key="$tmp/tls.key"
 ca="$(base64 -w0 "$tmp/tls.crt")"
 helm lint "$base/deploy/helm/binwake" --set-string "image=$cluster:local" --set-string "caBundle=$ca"
-helm upgrade --install binwake "$base/deploy/helm/binwake" -n binwake-system --set-string "image=$cluster:local" --set-string "caBundle=$ca" --set-string publicKeySecret=binwake-public --set replicas=1 --wait --timeout 120s
+if ! helm upgrade --install binwake "$base/deploy/helm/binwake" -n binwake-system --set-string "image=$cluster:local" --set-string "caBundle=$ca" --set-string publicKeySecret=binwake-public --set replicas=1 --wait --timeout 120s; then
+  kubectl -n binwake-system get pods -o wide >&2 || true
+  kubectl -n binwake-system describe pods >&2 || true
+  kubectl -n binwake-system logs -l app.kubernetes.io/name=binwake --all-containers --tail=100 >&2 || true
+  exit 1
+fi
 kubectl label namespace binwake-trial binwake-startup-contract=enforce
 # Exact API-defaulted spec accepted, mutated command rejected via actual API admission.
 sed 's|command: \["/app"\]|command: ["/does-not-exist"]|' "$tmp/pod.yaml" > "$tmp/mutated.yaml"
