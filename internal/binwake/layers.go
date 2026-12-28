@@ -34,7 +34,7 @@ func checkDigest(want v1.Hash, data []byte) error {
 	return nil
 }
 
-func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.Hash, maxRaw int64, maxEntries int) (entries []layerEntry, rawBytes int64, err error) {
+func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.Hash, maxRaw int64, maxEntries int, metadataLeft *int64) (entries []layerEntry, rawBytes int64, err error) {
 	if desc.Size < 0 || desc.Digest.Algorithm != "sha256" || diff.Algorithm != "sha256" {
 		return nil, 0, fmt.Errorf("unsupported layer descriptor or digest")
 	}
@@ -127,6 +127,24 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 				return nil, 0, e
 			}
 			n.exe = inspectHeader(head, h.Size)
+			if metadataLeft != nil && n.exe.format == "ELF" {
+				object := elfObjectHeader(head, h.Size, false)
+				if object.dynamic && object.problem == "" && h.Size > int64(len(head)) {
+					// Keep only one bounded ELF prefix in memory at a time.
+					end := min(h.Size, dynamicPrefixLimit)
+					extra := make([]byte, int(end)-len(head))
+					if _, e = io.ReadFull(tr, extra); e != nil {
+						return nil, 0, e
+					}
+					head = append(head, extra...)
+				}
+				info := inspectDynamic(head, h.Size)
+				*metadataLeft -= info.cost()
+				if *metadataLeft < 0 {
+					return nil, 0, fmt.Errorf("ELF dependency metadata budget exceeded")
+				}
+				n.dyn = &info
+			}
 			// Hash startup candidates to provide exact reproducible evidence.
 			// For other files, tar.Next drains the remainder without retaining it.
 			if n.exe.format != "unknown" || n.mode&0111 != 0 {
@@ -183,6 +201,12 @@ func loadFS(ctx context.Context, img v1.Image, m *v1.Manifest, cfg *v1.ConfigFil
 		compressed += d.Size
 	}
 	fs := newFS(o.MaxEntries)
+	fs.dependencies = o.Dependencies
+	var metadataBudget int64 = 64 << 20
+	var metadataLeft *int64
+	if o.Dependencies {
+		metadataLeft = &metadataBudget
+	}
 	count := 0
 	for i, d := range m.Layers {
 		if err := ctx.Err(); err != nil {
@@ -195,7 +219,7 @@ func loadFS(ctx context.Context, img v1.Image, m *v1.Manifest, cfg *v1.ConfigFil
 		if err != nil {
 			return nil, err
 		}
-		entries, n, err := readLayer(ctx, l, d, cfg.RootFS.DiffIDs[i], o.MaxUncompressed-r.UncompressedBytes, o.MaxEntries-count)
+		entries, n, err := readLayer(ctx, l, d, cfg.RootFS.DiffIDs[i], o.MaxUncompressed-r.UncompressedBytes, o.MaxEntries-count, metadataLeft)
 		if err != nil {
 			return nil, fmt.Errorf("layer %s: %w", d.Digest, err)
 		}

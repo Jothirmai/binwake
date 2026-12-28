@@ -115,6 +115,16 @@ func (f *filesystem) check(config *v1.ConfigFile, arch, override string, r *Resu
 		r.Findings = append(r.Findings, err.finding)
 		return
 	}
+	if f.dependencies {
+		if err := f.checkDependencies(config, arch, wd, r); err != nil {
+			r.Status = err.status
+			r.Findings = append(r.Findings, err.finding)
+			return
+		}
+		r.Status = Pass
+		r.Findings = append(r.Findings, Finding{Code: "STARTUP_DEPENDENCIES_MATCH", Message: "Startup chain and supported ELF DT_NEEDED dependencies passed static inspection; symbol compatibility and runtime behavior are not verified."})
+		return
+	}
 	r.Status = Pass
 	r.Findings = append(r.Findings, Finding{Code: "STARTUP_CHAIN_MATCH", Message: "Checked startup executable and recognized interpreter/loader chain for native " + arch + ". This is not a runtime smoke test."})
 }

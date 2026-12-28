@@ -13,6 +13,9 @@ inputs:
   command:
     description: Optional literal startup executable override
     default: ''
+  dependencies:
+    description: Inspect bounded ELF shared-library dependency chains (experimental).
+    default: 'false'
   timeout:
     description: Overall Go duration, e.g. 3m
     default: 3m
@@ -49,6 +52,7 @@ runs:
         BINWAKE_IMAGE: ${{ inputs.image }}
         BINWAKE_PLATFORM: ${{ inputs.platform }}
         BINWAKE_COMMAND: ${{ inputs.command }}
+        BINWAKE_DEPENDENCIES: ${{ inputs.dependencies }}
         BINWAKE_TIMEOUT: ${{ inputs.timeout }}
         BINWAKE_MAX_COMPRESSED: ${{ inputs.max-compressed }}
         BINWAKE_MAX_UNCOMPRESSED: ${{ inputs.max-uncompressed }}
@@ -63,6 +67,11 @@ runs:
         cd "$GITHUB_ACTION_PATH"
         CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -o "$binary" ./cmd/binwake
         args=(check --format json --platform "$BINWAKE_PLATFORM" --timeout "$BINWAKE_TIMEOUT")
+        case "$BINWAKE_DEPENDENCIES" in
+          true) args+=(--dependencies) ;;
+          false) ;;
+          *) echo "dependencies must be true or false" >&2; exit 2 ;;
+        esac
         if [[ -n "$BINWAKE_COMMAND" ]]; then args+=(--command "$BINWAKE_COMMAND"); fi
         if [[ -n "${BINWAKE_MAX_COMPRESSED:-}" ]]; then args+=(--max-compressed "$BINWAKE_MAX_COMPRESSED"); fi
         if [[ -n "${BINWAKE_MAX_UNCOMPRESSED:-}" ]]; then args+=(--max-uncompressed "$BINWAKE_MAX_UNCOMPRESSED"); fi

@@ -21,6 +21,7 @@ jobs:
       - run: go vet ./...
       - run: go test -race -shuffle=on -count=3 -cover ./...
       - run: go test ./internal/binwake -run '^$' -fuzz FuzzInspectHeader -fuzztime 10s -parallel 2
+      - run: go test ./internal/binwake -run '^$' -fuzz FuzzInspectDynamic -fuzztime 10s -parallel 2
       - name: Build and verify native release executable
         run: |
           bash scripts/build-release.sh v0.0.0-ci
@@ -50,6 +51,19 @@ jobs:
         uses: ./
         with:
           image: ${{ steps.registry.outputs.image }}:pass
+      - name: Dependency graph passes
+        id: dependencies-pass
+        uses: ./
+        with:
+          image: ${{ steps.registry.outputs.image }}:dependencies-pass
+          dependencies: 'true'
+      - name: Missing dependency must fail
+        id: dependencies-fail
+        continue-on-error: true
+        uses: ./
+        with:
+          image: ${{ steps.registry.outputs.image }}:dependencies-fail
+          dependencies: 'true'
       - name: Wrong architecture must fail
         id: fail
         continue-on-error: true
@@ -80,6 +94,11 @@ jobs:
           max-images: '32'
       - name: Assert actual action outcomes
         env:
+          DEP_PASS_EXIT: ${{ steps.dependencies-pass.outputs.exit-code }}
+          DEP_FAIL_EXIT: ${{ steps.dependencies-fail.outputs.exit-code }}
+          DEP_FAIL_OUTCOME: ${{ steps.dependencies-fail.outcome }}
+          DEP_PASS_REPORT: ${{ steps.dependencies-pass.outputs.report }}
+          DEP_FAIL_REPORT: ${{ steps.dependencies-fail.outputs.report }}
           PASS_EXIT: ${{ steps.pass.outputs.exit-code }}
           FAIL_EXIT: ${{ steps.fail.outputs.exit-code }}
           INCOMPLETE_EXIT: ${{ steps.incomplete.outputs.exit-code }}
@@ -94,6 +113,14 @@ jobs:
           CUSTOM_EXIT: ${{ steps.custom-budgets.outputs.exit-code }}
           CUSTOM_REPORT: ${{ steps.custom-budgets.outputs.report }}
         run: |
+          [[ "$DEP_PASS_EXIT" == '0' && "$DEP_FAIL_EXIT" == '1' && "$DEP_FAIL_OUTCOME" == 'failure' ]]
+          python3 - "$DEP_PASS_REPORT" "$DEP_FAIL_REPORT" <<'PY'
+          import json,sys
+          good,bad=(json.load(open(p)) for p in sys.argv[1:])
+          assert good["status"] == "PASS" and bad["status"] == "FAIL"
+          assert any(s.get("needed") == "/lib/libfixture.so" for r in good["results"] for s in r.get("chain", []))
+          assert any(f["code"] == "LIBRARY_MISSING" for r in bad["results"] for f in r["findings"])
+          PY
           [[ "$PASS_EXIT" == '0' && "$FAIL_EXIT" == '1' && "$INCOMPLETE_EXIT" == '2' ]]
           [[ "$FAIL_OUTCOME" == 'failure' && "$INCOMPLETE_OUTCOME" == 'failure' ]]
           [[ "$BUDGET_EXIT" == '2' && "$BUDGET_OUTCOME" == 'failure' && "$CUSTOM_EXIT" == '0' ]]

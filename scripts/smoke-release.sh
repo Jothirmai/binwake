@@ -36,4 +36,7 @@ verify 2 INCONCLUSIVE inconclusive
 verify 1 FAIL multi
 verify 0 PASS multi --platform linux/amd64
 verify 1 FAIL multi --platform linux/arm64
+verify 0 PASS dependencies-pass --dependencies
+verify 1 FAIL dependencies-fail --dependencies
+verify 0 PASS dependencies-fail
 echo 'All release executable smoke tests passed'

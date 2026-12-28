@@ -64,6 +64,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	o := binwake.DefaultOptions()
 	flags.StringVar(&o.Platform, "platform", "all", "all, linux/amd64, or linux/arm64")
+	flags.BoolVar(&o.Dependencies, "dependencies", false, "also inspect bounded ELF shared-library dependency chains")
 	flags.StringVar(&o.Command, "command", "", "literal executable override (no shell expansion)")
 	f := flags.String("format", "text", "text or json")
 	l := flags.String("layout", "", "read a local OCI image layout directory")

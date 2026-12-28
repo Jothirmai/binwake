@@ -34,14 +34,41 @@ def fixture_elf(machine):
     struct.pack_into("<IIQQQQQ", b, 64, 1, 5, 0, 0x1000, 0, len(b), len(b))
     return bytes(b)
 
-def image(arch, machine, startup=True):
-    payload = fixture_elf(machine)
+def dynamic_elf(machine, interpreter="", needed="", shared=False):
+    b = bytearray(4096)
+    b[:512] = fixture_elf(machine)
+    if shared:
+        struct.pack_into("<H", b, 16, 3)
+        struct.pack_into("<Q", b, 24, 0)
+    struct.pack_into("<QQ", b, 96, len(b), len(b))
+    count = 1
+    if interpreter:
+        encoded = interpreter.encode() + b"\0"
+        struct.pack_into("<IIQQQQQ", b, 120, 3, 4, 256, 0x1100, 0, len(encoded), len(encoded))
+        b[256:256+len(encoded)] = encoded
+        count += 1
+    if needed:
+        encoded = needed.encode() + b"\0"
+        b[2048:2048+len(encoded)] = encoded
+        tags = [(1, 0), (5, 0x1800), (10, len(encoded)), (0, 0)]
+    else:
+        tags = [(0, 0)]
+    for i, (tag, value) in enumerate(tags):
+        struct.pack_into("<QQ", b, 512+i*16, tag, value)
+    struct.pack_into("<IIQQQQQ", b, 64+count*56, 2, 4, 512, 0x1200, 0, len(tags)*16, len(tags)*16)
+    struct.pack_into("<H", b, 56, count+1)
+    return bytes(b)
+
+def image(arch, machine, startup=True, files=None):
+    if files is None:
+        files = [("app", fixture_elf(machine), 0o755)]
     buf = io.BytesIO()
     with tarfile.open(fileobj=buf, mode="w") as tar:
-        entry = tarfile.TarInfo("app")
-        entry.mode = 0o755
-        entry.size = len(payload)
-        tar.addfile(entry, io.BytesIO(payload))
+        for name, payload, mode in files:
+            entry = tarfile.TarInfo(name)
+            entry.mode = mode
+            entry.size = len(payload)
+            tar.addfile(entry, io.BytesIO(payload))
     raw = buf.getvalue()
     layer = descriptor(gzip.compress(raw, mtime=0), L)
     config = descriptor(dump({
@@ -60,6 +87,17 @@ unknown = image("amd64", 62, False)
 multi = descriptor(dump({"schemaVersion": 2, "mediaType": I, "manifests": [good, bad]}), I)
 for name, desc in [("pass", good), ("fail", bad), ("inconclusive", unknown), ("multi", multi)]:
     tags[name] = desc["digest"]
+
+loader = "/lib64/ld-linux-x86-64.so.2"
+dependency_files = [
+    ("app", dynamic_elf(62, loader, "/lib/libfixture.so"), 0o755),
+    (loader.lstrip("/"), fixture_elf(62), 0o755),
+]
+for name, files in [
+    ("dependencies-pass", dependency_files + [("lib/libfixture.so", dynamic_elf(62, shared=True), 0o644)]),
+    ("dependencies-fail", dependency_files),
+]:
+    tags[name] = image("amd64", 62, files=files)["digest"]
 
 class Handler(BaseHTTPRequestHandler):
     def serve(self, head=False):

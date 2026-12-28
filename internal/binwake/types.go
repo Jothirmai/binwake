@@ -30,6 +30,8 @@ type Step struct {
 	Architecture string `json:"architecture,omitempty"`
 	Layer        string `json:"layer,omitempty"`
 	SHA256       string `json:"sha256,omitempty"`
+	RequiredBy   string `json:"required_by,omitempty"`
+	Needed       string `json:"needed,omitempty"`
 }
 type Result struct {
 	Platform          string    `json:"platform"`
@@ -91,6 +93,7 @@ type Options struct {
 	MaxUncompressed int64
 	MaxEntries      int
 	MaxImages       int
+	Dependencies    bool // opt-in static DT_NEEDED validation
 }
 
 func DefaultOptions() Options {

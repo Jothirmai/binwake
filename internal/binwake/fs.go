@@ -15,6 +15,7 @@ type node struct {
 	layer string
 	sha   string
 	exe   executable
+	dyn   *dynamicInfo
 }
 type layerEntry struct {
 	name             string
@@ -22,9 +23,10 @@ type layerEntry struct {
 	whiteout, opaque bool
 }
 type filesystem struct {
-	nodes    map[string]*node
-	max      int
-	workLeft int64
+	nodes        map[string]*node
+	max          int
+	workLeft     int64
+	dependencies bool
 }
 
 func newFS(max int) *filesystem {

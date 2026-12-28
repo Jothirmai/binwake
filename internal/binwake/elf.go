@@ -14,6 +14,8 @@ const headerLimit = 64 << 10
 type executable struct {
 	format, arch, interpreter, argument, problem string
 	uncertain                                    bool
+	dynamic                                      bool
+	objectType                                   uint16
 }
 
 func inspectHeader(b []byte, size int64) executable {
@@ -66,6 +68,11 @@ func inspectHeader(b []byte, size int64) executable {
 }
 
 func elfHeader(b []byte, size int64) executable {
+	return elfObjectHeader(b, size, true)
+}
+
+// Shared objects need loadable segments, but need not have an executable entry.
+func elfObjectHeader(b []byte, size int64, requireEntry bool) executable {
 	e := executable{format: "ELF"}
 	bad := func(s string) executable { e.problem = s; return e }
 	uncertain := func(s string) executable { e.problem = s; e.uncertain = true; return e }
@@ -135,6 +142,7 @@ func elfHeader(b []byte, size int64) executable {
 		return bad("native AMD64/ARM64 ELF must be little-endian ELF64")
 	}
 	typ := order.Uint16(b[16:18])
+	e.objectType = typ
 	if typ != 2 && typ != 3 {
 		return bad("ELF is not an executable or dynamic object")
 	}
@@ -164,7 +172,10 @@ func elfHeader(b []byte, size int64) executable {
 			off = uint64(order.Uint32(p[4:8]))
 			sz = uint64(order.Uint32(p[16:20]))
 		}
-		if kind == 1 || kind == 3 {
+		if kind == 2 {
+			e.dynamic = true
+		}
+		if kind == 1 || kind == 2 || kind == 3 {
 			if off > uint64(size) || sz > uint64(size)-off {
 				return bad("ELF segment extends past file")
 			}
@@ -213,7 +224,7 @@ func elfHeader(b []byte, size int64) executable {
 	if !load {
 		return bad("ELF contains no loadable segment")
 	}
-	if entryPoint == 0 || !entryMapped {
+	if requireEntry && (entryPoint == 0 || !entryMapped) {
 		return uncertain("ELF entry point is zero or outside executable load segments")
 	}
 	return e

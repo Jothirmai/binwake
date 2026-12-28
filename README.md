@@ -111,6 +111,43 @@ The `all` platform setting inspects supported platforms that actually exist; it 
  
 The action exposes `report` (the JSON file path) and `exit-code`. If desired, use your normal artifact-upload step with `if: always()` to retain that report. For private registries, authenticate before the action. Linux runners are the supported v1 release environment.
 
+## Experimental dependency validation (v2 development)
+
+On this development branch, opt in to ELF shared-library dependency validation:
+
+```sh
+binwake check --dependencies --platform linux/arm64 --format json IMAGE
+binwake check --dependencies --layout ./image-layout
+```
+
+From a workflow using this branch's reviewed commit, set the Action input
+`dependencies: 'true'`. Existing v1 invocations retain their original behavior.
+This is a development feature, not part of the published v1.0.1 release.
+
+The scanner reads ELF64 `PT_DYNAMIC` and its file-backed string table directly,
+including stripped objects, and follows supported `DT_NEEDED` paths recursively
+in the final OCI filesystem. It records each resolved object's architecture,
+digest, originating layer, `required_by` path and `needed` name in the existing
+JSON chain. Shared objects need not have an executable entry point or execute bits.
+Missing explicit library paths and incompatible explicitly named ELF objects
+are confirmed failures. Fully inspected dependency graphs report
+`STARTUP_DEPENDENCIES_MATCH`.
+
+The experimental resolver assumes standard native glibc or musl loader names.
+It models explicit paths, image-configured `LD_LIBRARY_PATH`, glibc
+`DT_RUNPATH` with bounded `$ORIGIN` expansion, and default musl search directories.
+It is deliberately conservative: glibc cache and distro-specific default paths,
+inherited RPATH, custom musl search configuration, hardware-capability directories,
+preloading/auditing and unsupported metadata can produce INCONCLUSIVE.
+It does not verify symbol/ABI versions, arbitrary runtime `dlopen`, effective
+credentials, runtime environment overrides or shell bodies. Keep native smoke tests.
+
+Per-file ELF prefix inspection is bounded to 16 MiB; each dynamic table is
+limited to 4,096 entries, each object to 256 needed names and 64 KiB of
+retained string contents, each image to a 64 MiB metadata budget and each
+startup graph to 4,096 edges. Image byte/entry/timeout limits still apply.
+No container code runs, and no image file is extracted to the host.
+
 ## Result contract
 
 | Status | Exit | Meaning |
@@ -132,7 +169,7 @@ JSON schema version 1 includes root / child manifest digests, platform, startup 
 - Virtual OCI filesystem applies ordinary and opaque whiteouts, directories, relative / absolute symbolic links and hardlinks. It never extracts files to the host. Layer media types: gzip, zstd and uncompressed tar. Unrecognized or non-distributable media and external descriptor URLs are incomplete.
 - Checks image/manifest/layer SHA-256 and layer DiffID against the bytes received; no trust claim about the publisher or cryptographic signature.
 - Resource limits default to 512 MiB compressed, 2 GiB uncompressed and 250,000 tar entries per platform; 32 runnable image descriptors, bounded metadata work, and a three-minute timeout. Limits are configurable via CLI. Large or unsupported cases fail closed rather than silently passing.
-- **Not a runtime-health, security, or comprehensive shared-library scanner.** It does not execute shell bodies, discover arbitrary subsequent processes, resolve DT_NEEDED libraries, evaluate effective UID/GID, capabilities, mounts, entrypoint overrides you did not supply, or guarantee that the program starts successfully. Continue running native smoke tests and security scans.
+- **Not a runtime-health, security, or comprehensive shared-library scanner.** It does not execute shell bodies, discover arbitrary subsequent processes, resolve DT_NEEDED libraries in the default v1 mode (see experimental mode above), evaluate effective UID/GID, capabilities, mounts, entrypoint overrides you did not supply, or guarantee that the program starts successfully. Continue running native smoke tests and security scans.
 - Use with public or authorized private registries. It follows standard registry redirects for artifact retrieval; it never pushes, deletes or modifies registry artifacts. Run on a system with appropriate registry access.
 
 ## Development and release
