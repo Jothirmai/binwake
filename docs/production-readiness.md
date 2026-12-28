@@ -178,7 +178,7 @@ them. The published release is untouched during branch tests.
 
 ## Corpus validation
 
-`scripts/discover-corpus.py` samples current official Docker Hub public
+`scripts/discover-corpus.py` samples current public Docker Hub repository
 metadata and records distinct pinned digest references (metadata discovery,
 not scans). `scripts/benchmark-corpus.py` independently scans bounded inputs
 and records resolved immutable references, statuses, timing and finding

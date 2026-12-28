@@ -25,7 +25,7 @@ docker.io/library/bash:5
 docker.io/library/amazonlinux:2023
 docker.io/library/fedora:42
 docker.io/library/rockylinux:9
-docker.io/library/consul:1.20
-docker.io/library/vault:1.18
+docker.io/hashicorp/consul:1.20
+docker.io/hashicorp/vault:1.18
 docker.io/library/docker:28-cli
 docker.io/library/mongo:8

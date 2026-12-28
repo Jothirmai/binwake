@@ -16,6 +16,7 @@ type abiSymbol struct {
 	typ           byte
 	size          uint64
 	copy          bool
+	zeroVersion   bool // strong external reference with ELF version index zero
 }
 type abiInfo struct {
 	exports, imports []abiSymbol
@@ -354,10 +355,17 @@ func inspectABI(b []byte, size int64, d dynamicInfo) (a abiInfo) {
 				}
 			}
 			if idx == 0 {
-				if imported {
-					return bad("local relocation symbol")
+				if !imported {
+					continue // a local-version definition must never satisfy another object
 				}
-				continue
+				// glibc treats a version table entry with no hash as an
+				// unversioned lookup. Keep strong undefined or COPY references
+				// with default visibility in the inventory; a COPY cannot
+				// satisfy itself. Never assume this behavior for another loader.
+				if (sh != 0 && !copies[i]) || vis != 0 || s.hidden {
+					return bad(fmt.Sprintf("unsupported local-version relocation symbol %s (visibility %d, COPY %t)", name, vis, copies[i]))
+				}
+				s.zeroVersion = true
 			}
 		}
 		if imported {
@@ -418,7 +426,7 @@ func (d *dependencyResolver) checkABI(order []string) *failure {
 				return issue(Unknown, "ABI_BUDGET", "Symbol graph budget exceeded", p)
 			}
 			// Versioned lookup semantics differ under musl. Refuse to assert compatibility.
-			if s.version != "" && d.loader != "glibc" {
+			if (s.version != "" || s.zeroVersion) && d.loader != "glibc" {
 				return issue(Unknown, "ABI_VERSION_UNSUPPORTED", "Non-glibc symbol version lookup is not modeled", p)
 			}
 			if len(exports[s.name][s.version]) == 0 {

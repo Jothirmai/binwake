@@ -23,7 +23,7 @@ def main():
         line=line.strip()
         if not line or line.startswith("#"):continue
         repo=line.rsplit(":",1)[0].removeprefix("docker.io/")
-        if not re.fullmatch(r"library/[a-z0-9][a-z0-9_.-]*",repo):ap.error("only official-library seed repository names supported")
+        if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]*/[a-z0-9][a-z0-9_.-]*",repo):ap.error("expected a public Docker Hub namespace/repository")
         if repo not in repos:repos.append(repo)
     if len(repos)>64:ap.error("repository count exceeds discovery budget")
     def discover(repo):
