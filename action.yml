@@ -16,6 +16,18 @@ inputs:
   timeout:
     description: Overall Go duration, e.g. 3m
     default: 3m
+  max-compressed:
+    description: Optional compressed byte budget per image (CLI default 536870912).
+    default: ''
+  max-uncompressed:
+    description: Optional uncompressed byte budget per image (CLI default 2147483648).
+    default: ''
+  max-entries:
+    description: Optional tar entry budget per image.
+    default: ''
+  max-images:
+    description: Optional child image budget per index.
+    default: ''
 outputs:
   report:
     description: Absolute path to JSON report on the runner
@@ -38,6 +50,10 @@ runs:
         BINWAKE_PLATFORM: ${{ inputs.platform }}
         BINWAKE_COMMAND: ${{ inputs.command }}
         BINWAKE_TIMEOUT: ${{ inputs.timeout }}
+        BINWAKE_MAX_COMPRESSED: ${{ inputs.max-compressed }}
+        BINWAKE_MAX_UNCOMPRESSED: ${{ inputs.max-uncompressed }}
+        BINWAKE_MAX_ENTRIES: ${{ inputs.max-entries }}
+        BINWAKE_MAX_IMAGES: ${{ inputs.max-images }}
       run: |
         set -euo pipefail
         work="$(mktemp -d "$RUNNER_TEMP/binwake.XXXXXX")"
@@ -48,6 +64,10 @@ runs:
         CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -o "$binary" ./cmd/binwake
         args=(check --format json --platform "$BINWAKE_PLATFORM" --timeout "$BINWAKE_TIMEOUT")
         if [[ -n "$BINWAKE_COMMAND" ]]; then args+=(--command "$BINWAKE_COMMAND"); fi
+        if [[ -n "${BINWAKE_MAX_COMPRESSED:-}" ]]; then args+=(--max-compressed "$BINWAKE_MAX_COMPRESSED"); fi
+        if [[ -n "${BINWAKE_MAX_UNCOMPRESSED:-}" ]]; then args+=(--max-uncompressed "$BINWAKE_MAX_UNCOMPRESSED"); fi
+        if [[ -n "${BINWAKE_MAX_ENTRIES:-}" ]]; then args+=(--max-entries "$BINWAKE_MAX_ENTRIES"); fi
+        if [[ -n "${BINWAKE_MAX_IMAGES:-}" ]]; then args+=(--max-images "$BINWAKE_MAX_IMAGES"); fi
         set +e
         "$binary" "${args[@]}" -- "$BINWAKE_IMAGE" > "$report"
         status=$?

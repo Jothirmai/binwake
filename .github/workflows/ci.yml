@@ -62,6 +62,22 @@ jobs:
         uses: ./
         with:
           image: ${{ steps.registry.outputs.image }}:inconclusive
+      - name: Resource limit must fail closed
+        id: budget
+        continue-on-error: true
+        uses: ./
+        with:
+          image: ${{ steps.registry.outputs.image }}:pass
+          max-compressed: '1'
+      - name: Explicit resource budgets work
+        id: custom-budgets
+        uses: ./
+        with:
+          image: ${{ steps.registry.outputs.image }}:pass
+          max-compressed: '734003200'
+          max-uncompressed: '4294967296'
+          max-entries: '500000'
+          max-images: '32'
       - name: Assert actual action outcomes
         env:
           PASS_EXIT: ${{ steps.pass.outputs.exit-code }}
@@ -72,14 +88,23 @@ jobs:
           PASS_REPORT: ${{ steps.pass.outputs.report }}
           FAIL_REPORT: ${{ steps.fail.outputs.report }}
           INCOMPLETE_REPORT: ${{ steps.incomplete.outputs.report }}
+          BUDGET_EXIT: ${{ steps.budget.outputs.exit-code }}
+          BUDGET_OUTCOME: ${{ steps.budget.outcome }}
+          BUDGET_REPORT: ${{ steps.budget.outputs.report }}
+          CUSTOM_EXIT: ${{ steps.custom-budgets.outputs.exit-code }}
+          CUSTOM_REPORT: ${{ steps.custom-budgets.outputs.report }}
         run: |
           [[ "$PASS_EXIT" == '0' && "$FAIL_EXIT" == '1' && "$INCOMPLETE_EXIT" == '2' ]]
           [[ "$FAIL_OUTCOME" == 'failure' && "$INCOMPLETE_OUTCOME" == 'failure' ]]
-          python3 - "$PASS_REPORT" "$FAIL_REPORT" "$INCOMPLETE_REPORT" <<'PY'
+          [[ "$BUDGET_EXIT" == '2' && "$BUDGET_OUTCOME" == 'failure' && "$CUSTOM_EXIT" == '0' ]]
+          python3 - "$PASS_REPORT" "$FAIL_REPORT" "$INCOMPLETE_REPORT" "$BUDGET_REPORT" "$CUSTOM_REPORT" <<'PY'
           import json,sys
-          for path,status in zip(sys.argv[1:], ("PASS","FAIL","INCONCLUSIVE")):
+          for path,status in zip(sys.argv[1:], ("PASS","FAIL","INCONCLUSIVE","INCONCLUSIVE","PASS")):
               with open(path) as report:
-                  assert json.load(report)["status"] == status
+                  data=json.load(report)
+                  assert data["status"] == status, data
+                  if path == sys.argv[4]:
+                      assert any(f["code"] == "INSPECTION_INCOMPLETE" and "compressed byte budget exceeded" in f["message"] for r in data["results"] for f in r["findings"]), data
           PY
       - name: Stop fixture registry
         if: always()

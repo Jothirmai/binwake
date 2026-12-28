@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "image": "ghcr.io/berriai/litellm@sha256:1bdc7fd7d6634bbf693d837b14ae41a49d7970cacecb5a0d89db401a825d05e1",
+  "root_digest": "sha256:1bdc7fd7d6634bbf693d837b14ae41a49d7970cacecb5a0d89db401a825d05e1",
+  "status": "FAIL",
+  "results": [
+    {
+      "platform": "linux/arm64",
+      "digest": "sha256:1bdc7fd7d6634bbf693d837b14ae41a49d7970cacecb5a0d89db401a825d05e1",
+      "status": "FAIL",
+      "startup": "docker/prod_entrypoint.sh",
+      "findings": [
+        {
+          "code": "ARCH_MISMATCH",
+          "message": "Native startup chain expects arm64 but ELF reports amd64",
+          "path": "/usr/bin/busybox",
+          "expected": "arm64",
+          "actual": "amd64"
+        }
+      ],
+      "chain": [
+        {
+          "role": "startup",
+          "path": "/app/docker/prod_entrypoint.sh",
+          "format": "script",
+          "layer": "sha256:fbfc2963d01196ba0562926ab60d5f0a76df46b1e6f3982b537756e6c30982ef",
+          "sha256": "sha256:f8b7120d86936e000457e176af38580f65588cfba56e9618aa5ea13ca2e1a833"
+        },
+        {
+          "role": "script interpreter",
+          "path": "/usr/bin/busybox",
+          "format": "ELF",
+          "architecture": "amd64",
+          "layer": "sha256:08b1ee65ff0b2ba85d726e2903858acf73937757cd4888f925317fb5c399149d",
+          "sha256": "sha256:7bc40122922d1360d72cc655e846f41ae39b10032a5344776af5adf181044b33"
+        }
+      ],
+      "compressed_bytes": 568234359,
+      "uncompressed_bytes": 1869980672
+    }
+  ]
+}

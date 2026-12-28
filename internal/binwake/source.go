@@ -115,6 +115,13 @@ func platformName(p *v1.Platform) string {
 	}
 	return p.OS + "/" + p.Architecture
 }
+
+// Platform is optional on index descriptors, but if provided its OS and
+// architecture must both be meaningful before it can be filtered as out of scope.
+func incompletePlatform(os, arch string) bool {
+	return os == "" || arch == "" || os == "unknown" || arch == "unknown" ||
+		strings.TrimSpace(os) != os || strings.TrimSpace(arch) != arch
+}
 func compatibleVariant(arch, variant string) bool {
 	return variant == "" || (arch == "arm64" && variant == "v8") || (arch == "amd64" && variant == "v1")
 }
@@ -153,6 +160,10 @@ func (s *scanner) index(idx v1.ImageIndex, digest v1.Hash, size int64, depth int
 		s.error("", digest.String(), fmt.Errorf("unsupported index schema"))
 		return
 	}
+	if len(im.Manifests) == 0 {
+		s.add(result("", digest.String(), Unknown, "EMPTY_INDEX", "Image index has no child descriptors to inspect."))
+		return
+	}
 	for _, d := range im.Manifests {
 		if s.exhausted {
 			return
@@ -175,6 +186,10 @@ func (s *scanner) index(idx v1.ImageIndex, digest v1.Hash, size int64, depth int
 		}
 		if p == "unknown/unknown" {
 			s.add(result(p, d.Digest.String(), Unknown, "UNKNOWN_PLATFORM", "Unknown platform without explicit non-runtime artifact metadata."))
+			continue
+		}
+		if d.Platform != nil && incompletePlatform(d.Platform.OS, d.Platform.Architecture) {
+			s.add(result(p, d.Digest.String(), Unknown, "INCOMPLETE_PLATFORM_METADATA", "Index platform lacks a meaningful OS or architecture without explicit non-runtime artifact metadata."))
 			continue
 		}
 		if d.Size < 0 || d.Size > maxManifestSize {
@@ -262,6 +277,10 @@ func (s *scanner) image(img v1.Image, digest v1.Hash, size int64, expected *v1.P
 		return
 	}
 	actual := cfg.OS + "/" + cfg.Architecture
+	if incompletePlatform(cfg.OS, cfg.Architecture) {
+		s.add(result(actual, d, Unknown, "INCOMPLETE_PLATFORM_METADATA", "Image config lacks a meaningful OS or architecture."))
+		return
+	}
 	if expected != nil && p != "/" && p != actual {
 		r := result(p, d, Fail, "CONFIG_PLATFORM_MISMATCH", "Index platform and image config architecture/OS disagree.")
 		r.Findings[0].Expected = p

@@ -1,0 +1,20 @@
+=== RUN   TestIncompletePlatformMetadataCannotPass
+=== RUN   TestIncompletePlatformMetadataCannotPass/descriptor_omits_architecture
+=== RUN   TestIncompletePlatformMetadataCannotPass/descriptor_omits_OS
+=== RUN   TestIncompletePlatformMetadataCannotPass/empty_platform_object
+=== RUN   TestIncompletePlatformMetadataCannotPass/descriptor_has_unknown_architecture
+=== RUN   TestIncompletePlatformMetadataCannotPass/configuration_omits_architecture
+=== RUN   TestIncompletePlatformMetadataCannotPass/configuration_unknown_architecture
+=== RUN   TestIncompletePlatformMetadataCannotPass/nil_descriptor_platform_uses_valid_config
+=== RUN   TestIncompletePlatformMetadataCannotPass/empty_nested_index_cannot_vanish
+--- PASS: TestIncompletePlatformMetadataCannotPass (0.02s)
+    --- PASS: TestIncompletePlatformMetadataCannotPass/descriptor_omits_architecture (0.00s)
+    --- PASS: TestIncompletePlatformMetadataCannotPass/descriptor_omits_OS (0.00s)
+    --- PASS: TestIncompletePlatformMetadataCannotPass/empty_platform_object (0.00s)
+    --- PASS: TestIncompletePlatformMetadataCannotPass/descriptor_has_unknown_architecture (0.00s)
+    --- PASS: TestIncompletePlatformMetadataCannotPass/configuration_omits_architecture (0.00s)
+    --- PASS: TestIncompletePlatformMetadataCannotPass/configuration_unknown_architecture (0.00s)
+    --- PASS: TestIncompletePlatformMetadataCannotPass/nil_descriptor_platform_uses_valid_config (0.00s)
+    --- PASS: TestIncompletePlatformMetadataCannotPass/empty_nested_index_cannot_vanish (0.00s)
+PASS
+ok  	binwake/internal/binwake	0.023s

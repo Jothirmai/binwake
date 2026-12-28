@@ -484,3 +484,52 @@ func FuzzInspectHeader(f *testing.F) {
 		_ = inspectHeader(b, int64(len(b)))
 	})
 }
+
+func TestIncompletePlatformMetadataCannotPass(t *testing.T) {
+	tests := []struct {
+		name     string
+		arch     string
+		platform *v1.Platform
+		wantCode string
+	}{
+		{"descriptor omits architecture", "arm64", &v1.Platform{OS: "linux"}, "INCOMPLETE_PLATFORM_METADATA"},
+		{"descriptor omits OS", "arm64", &v1.Platform{Architecture: "arm64"}, "INCOMPLETE_PLATFORM_METADATA"},
+		{"empty platform object", "arm64", &v1.Platform{}, "INCOMPLETE_PLATFORM_METADATA"},
+		{"descriptor has unknown architecture", "arm64", &v1.Platform{OS: "linux", Architecture: "unknown"}, "INCOMPLETE_PLATFORM_METADATA"},
+		{"configuration omits architecture", "", nil, "INCOMPLETE_PLATFORM_METADATA"},
+		{"configuration unknown architecture", "unknown", nil, "INCOMPLETE_PLATFORM_METADATA"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.addImage("amd64", "amd64", cfg("/app"), nil, tarBytes(t, file("app", elf(62, ""))))
+			f.addImage(tt.arch, "arm64", cfg("/app"), nil, tarBytes(t, file("app", elf(62, ""))))
+			f.manifests[1].Platform = tt.platform
+			r := Scan(context.Background(), "", f.finish(), DefaultOptions())
+			if r.ExitCode() != 2 || len(r.Results) != 2 || r.Results[0].Status != Pass {
+				t.Fatalf("incomplete child alongside valid image must be inconclusive, got %+v", r)
+			}
+			expect(t, r.Results[1], Unknown, tt.wantCode)
+		})
+	}
+	t.Run("nil descriptor platform uses valid config", func(t *testing.T) {
+		f := newFixture(t)
+		f.addImage("arm64", "arm64", cfg("/app"), nil, tarBytes(t, file("app", elf(183, ""))))
+		f.manifests[0].Platform = nil
+		r := Scan(context.Background(), "", f.finish(), DefaultOptions())
+		if r.ExitCode() != 0 {
+			t.Fatalf("omitted optional platform with valid config: %+v", r)
+		}
+	})
+	t.Run("empty nested index cannot vanish", func(t *testing.T) {
+		f := newFixture(t)
+		f.addImage("amd64", "amd64", cfg("/app"), nil, tarBytes(t, file("app", elf(62, ""))))
+		d := f.jblob(v1.IndexManifest{SchemaVersion: 2, MediaType: types.OCIImageIndex, Manifests: []v1.Descriptor{}}, types.OCIImageIndex)
+		f.manifests = append(f.manifests, d)
+		r := Scan(context.Background(), "", f.finish(), DefaultOptions())
+		if r.ExitCode() != 2 || len(r.Results) != 2 {
+			t.Fatalf("empty nested index must be inconclusive: %+v", r)
+		}
+		expect(t, r.Results[1], Unknown, "EMPTY_INDEX")
+	})
+}

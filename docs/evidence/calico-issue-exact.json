@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "image": "docker.io/calico/istio-ztunnel@sha256:d8616d4c675d71bd6c2635c9386ea9a38ebb519209ebcb253193c4c676dfb3e9",
+  "root_digest": "sha256:d8616d4c675d71bd6c2635c9386ea9a38ebb519209ebcb253193c4c676dfb3e9",
+  "status": "FAIL",
+  "results": [
+    {
+      "platform": "linux/arm64",
+      "digest": "sha256:d8616d4c675d71bd6c2635c9386ea9a38ebb519209ebcb253193c4c676dfb3e9",
+      "status": "FAIL",
+      "startup": "/usr/bin/ztunnel",
+      "findings": [
+        {
+          "code": "ARCH_MISMATCH",
+          "message": "Native startup chain expects arm64 but ELF reports amd64",
+          "path": "/usr/bin/ztunnel",
+          "expected": "arm64",
+          "actual": "amd64"
+        }
+      ],
+      "chain": [
+        {
+          "role": "startup",
+          "path": "/usr/bin/ztunnel",
+          "format": "ELF",
+          "architecture": "amd64",
+          "layer": "sha256:6668506e064063ab76e3feaee4d04e7570a60a02d160d4dd054ecbf3cecbd133",
+          "sha256": "sha256:3b991fca767411ffe127baae51871357a3a3960062fdc3ce4dcab998de41fa4e"
+        }
+      ],
+      "compressed_bytes": 9178949,
+      "uncompressed_bytes": 22945792
+    }
+  ]
+}

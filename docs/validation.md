@@ -20,3 +20,17 @@ bash scripts/verify-real-images.sh ./binwake
 ```
 
 The script makes ordinary, read-only pulls for those four public immutable references. It is opt-in and not executed by CI by default.
+
+
+## Additional independently verified public issue reproductions (2026-12-29 IST)
+
+- **Calico #13183:** the exact reported ARM64 child manifest `docker.io/calico/istio-ztunnel@sha256:d8616d4c675d71bd6c2635c9386ea9a38ebb519209ebcb253193c4c676dfb3e9` returned exit 1, `ARCH_MISMATCH`, for `/usr/bin/ztunnel` (AMD64). The corrected v3.33.0 ARM64 digest above passed. See [report](https://github.com/Jothirmai/binwake/blob/main/docs/evidence/calico-issue-exact.json).
+- **LiteLLM [#47887](https://github.com/BerriAI/litellm/issues/47887):** ARM64 child manifest `ghcr.io/berriai/litellm@sha256:1bdc7fd7d6634bbf693d837b14ae41a49d7970cacecb5a0d89db401a825d05e1` returned exit 1, `ARCH_MISMATCH`, for `/usr/bin/busybox` in the startup script's interpreter chain. See [report](https://github.com/Jothirmai/binwake/blob/main/docs/evidence/litellm.json). The compressed image was 568,234,359 bytes, above the default compressed inspection budget; this check was performed with the explicit budgets below. No image code was executed.
+
+```sh
+binwake check --platform linux/arm64 --max-compressed 734003200 \
+  --max-uncompressed 4294967296 --max-entries 500000 --timeout 5m \
+  ghcr.io/berriai/litellm@sha256:1bdc7fd7d6634bbf693d837b14ae41a49d7970cacecb5a0d89db401a825d05e1
+```
+
+These additional reports were generated with v1.0.0. They establish detection on the pinned bad images, not independent deployment success, maintainer endorsement, or adoption. The larger LiteLLM image is not part of automatic CI.

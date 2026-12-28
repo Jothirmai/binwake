@@ -53,7 +53,7 @@ After the first release has passed CI, use the published action. Pin it to a rev
 
 ```yaml
 - name: Validate the pushed image
-  uses: Jothirmai/binwake@v1.0.0
+  uses: Jothirmai/binwake@v1.0.1
   with:
     image: registry.example.com/team/app@${{ steps.build.outputs.digest }}
     platform: all
@@ -61,6 +61,10 @@ After the first release has passed CI, use the published action. Pin it to a rev
 
 Run this after building and pushing a candidate image, **before** promoting its digest to deployment. The composite action builds Binwake from its checked-in source, does not run the target image, writes a JSON report, and fails the CI step on exits 1 or 2. Inputs are passed as quoted environment variables, not injected into shell source.
 
+The action also accepts optional `max-compressed`, `max-uncompressed`, `max-entries`, and `max-images` inputs with the same limits as the CLI. Keep defaults unless a larger image needs a higher budget. For example, `max-compressed: '734003200'` allows up to 700 MiB per inspected image.
+
+The `all` platform setting inspects supported platforms that actually exist; it does not require both AMD64 and ARM64 to be present. For a release that must ship both architectures, run two explicit checks, one with `platform: linux/amd64` and another with `platform: linux/arm64`.
+ 
 The action exposes `report` (the JSON file path) and `exit-code`. If desired, use your normal artifact-upload step with `if: always()` to retain that report. For private registries, authenticate before the action. Linux runners are the supported v1 release environment.
 
 ## Result contract
@@ -72,7 +76,7 @@ The action exposes `report` (the JSON file path) and `exit-code`. If desired, us
 | INCONCLUSIVE | 2 | Inspection was incomplete, unsupported or could not reliably resolve startup; also used for usage errors. |
 | SKIPPED | — | An explicitly identified non-runtime artifact or out-of-scope platform/variant. Does not establish compatibility. |
 
-An index with only skipped results is INCONCLUSIVE. A failure has exit-code priority over incomplete results, but both remain in the per-platform report.
+An index with only skipped results, missing/unknown platform metadata, or an empty index is INCONCLUSIVE (unless a confirmed failure takes precedence). An omitted optional descriptor platform is resolved from the image config. A failure has exit-code priority over incomplete results, but both remain in the per-platform report.
 
 JSON schema version 1 includes root / child manifest digests, platform, startup path, per-chain executable format and architecture, originating layer digest, SHA-256 of executable candidates, findings, and inspected byte counts. It is machine-readable even when validation fails.
 
