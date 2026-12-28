@@ -283,7 +283,7 @@ func TestAdmissionPolicy(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	p := AdmissionPolicy{PolicyHash: r.PolicyHash, Platforms: []string{"linux/amd64"}, Checks: []string{"dependencies"}, Attestations: map[string]Envelope{r.RootDigest: env}}
+	p := AdmissionPolicy{Mode: "image", PolicyHash: r.PolicyHash, Platforms: []string{"linux/amd64"}, Checks: []string{"dependencies"}, Attestations: map[string]Envelope{r.RootDigest: env}}
 	if e = ValidateAdmissionPolicy(p, pub); e != nil {
 		t.Fatal(e)
 	}

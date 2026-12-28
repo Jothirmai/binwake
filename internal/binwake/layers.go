@@ -288,6 +288,8 @@ func loadFS(ctx context.Context, img v1.Image, m *v1.Manifest, cfg *v1.ConfigFil
 		var err error
 		if o.Cache != nil {
 			entries, n, err = o.Cache.read(ctx, img, d, cfg.RootFS.DiffIDs[i], o.MaxUncompressed-r.UncompressedBytes, o.MaxEntries-count, metadataLeft, o)
+		} else if o.DiskCache != nil {
+			entries, n, err = o.DiskCache.read(ctx, img, d, cfg.RootFS.DiffIDs[i], o.MaxUncompressed-r.UncompressedBytes, o.MaxEntries-count, metadataLeft, o)
 		} else {
 			var l v1.Layer
 			l, err = img.LayerByDigest(d.Digest)

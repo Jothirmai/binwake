@@ -38,6 +38,7 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 	// Hash semantic check options; execution strategy/cache do not affect policy.
 	policy := o
 	policy.Cache = nil
+	policy.DiskCache = nil
 	policy.Parallel = 0
 	policy.Deployment = nil
 	policyBytes, _ := json.Marshal(policy)
@@ -51,6 +52,15 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 		if o.ABI {
 			r.Checks = append(r.Checks, "symbol-availability", "declared-amd64-isa")
 		}
+		if o.StrictBinding {
+			r.Checks = append(r.Checks, "strict-symbol-types")
+		}
+		if o.ARM64Target != "" {
+			r.Checks = append(r.Checks, "declared-arm64-isa")
+		}
+		if o.DiscoverPlugins {
+			r.Checks = append(r.Checks, "discovered-native-plugins")
+		}
 		if o.Plugins != "" {
 			r.Checks = append(r.Checks, "declared-plugins")
 		}
@@ -61,7 +71,7 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 			r.Checks = append(r.Checks, "launch-permissions")
 		}
 		if o.Deployment != nil {
-			r.Checks = append(r.Checks, "deployment-context")
+			r.Checks = append(r.Checks, "deployment-context", "pod-spec-contract")
 			r.ContractHash = o.Deployment.Hash
 		}
 		if o.ShellDelegation {
@@ -359,7 +369,7 @@ func (s *scanner) image(img v1.Image, digest v1.Hash, size int64, expected *v1.P
 	}
 	f.recordAccess = s.o.Permissions || s.o.Deployment != nil
 	f.check(&cfg, strings.TrimPrefix(p, "linux/"), s.o.Command, &r)
-	if r.Status == Pass && s.o.Plugins != "" {
+	if r.Status == Pass && (s.o.Plugins != "" || s.o.DiscoverPlugins) {
 		f.checkDeclaredPlugins(&cfg, strings.TrimPrefix(p, "linux/"), &r)
 	}
 	if r.Status == Pass && (s.o.Permissions || s.o.Deployment != nil) {

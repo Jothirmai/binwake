@@ -1,0 +1,6 @@
+FROM scratch
+# Context must contain a verified native binwake executable and a trusted CA bundle.
+COPY --chmod=0755 binwake /binwake
+COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+USER 65532:65532
+ENTRYPOINT ["/binwake"]

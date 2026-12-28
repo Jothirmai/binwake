@@ -26,6 +26,9 @@ type dependencyResolver struct {
 }
 
 func (f *filesystem) checkDependencies(config *v1.ConfigFile, arch, wd string, r *Result) *failure {
+	if arch != "amd64" && arch != "arm64" {
+		return issue(Unknown, "LIBRARY_ARCH_UNSUPPORTED", "Deep loader/ABI validation is not implemented for this architecture", "")
+	}
 	env := map[string]string{}
 	for _, entry := range config.Config.Env {
 		k, v, ok := strings.Cut(entry, "=")
@@ -51,7 +54,7 @@ func (f *filesystem) checkDependencies(config *v1.ConfigFile, arch, wd string, r
 			return issue(Unknown, "LIBRARY_METADATA_INCOMPLETE", msg, step.Path)
 		}
 		if f.options.ABI {
-			if fail := checkCPU(n.abi, f.options.AMD64Level, step.Path); fail != nil {
+			if fail := checkCPU(n.abi, f.options, step.Path); fail != nil {
 				return fail
 			}
 		}

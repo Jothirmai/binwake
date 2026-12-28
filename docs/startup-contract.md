@@ -1,6 +1,6 @@
 # Startup compatibility contract
 
-Development candidate. The published v1 release is unchanged. Binwake does
+Development candidate. The published v1 release is unchanged. See the [production-readiness extension](production-readiness.md) for the newer canonical deployment binding, strict admission, lifecycle, persistent cache, runtime and architecture options. This guide describes the original seven-phase interfaces; use the extension where behavior differs. Binwake does
 not execute the inspected image, emulate CPU instructions, or guarantee that
 an application will boot. A PASS establishes only the selected static contract;
 INCONCLUSIVE (exit 2) blocks a strict gate. FAIL (exit 1) indicates a
@@ -93,8 +93,7 @@ other external mounts, envFrom, env valueFrom, variable expansion, node
 affinity and runtime classes produce INCONCLUSIVE. The contents of Secrets,
 ConfigMaps, volumes, cluster admission mutations, kernel/security policy,
 effective capabilities outside the strict model and application
-initialization are not inferred. The exact rendered input plus selected
-document/container identity is represented by `contract_hash`.
+initialization are not inferred. The canonical complete PodSpec plus selected container role and name is represented by `contract_hash`. See the production extension for API defaulting and strict admission.
 
 Example rendered workload (substitute your real digest):
 
@@ -195,12 +194,13 @@ workflow is not exercised by Binwake's test suite.
 
 ### Kubernetes admission webhook
 
-The optional native HTTPS webhook is an image-only gate. Supply a
+The optional native HTTPS webhook defaults to deployment-bound enforcement. To reproduce the legacy image-only gate in this section, explicitly set `"mode":"image"`. See the production extension for strict deployment evidence. Supply a
 protected, operator-provisioned JSON policy with a trusted policy hash,
 required platform/check lists, and an envelope for each approved digest:
 
 ```json
 {
+  "mode": "image",
   "policy_hash": "sha256:REPLACE_WITH_APPROVED_POLICY_HASH",
   "platforms": ["linux/amd64", "linux/arm64"],
   "checks": ["startup", "dependencies", "symbol-availability"],
@@ -223,11 +223,9 @@ binwake admission --policy policy.json --key public.pem --request review.json
 It validates the policy on startup, evaluates regular/init/ephemeral
 container images in Pod CREATE/UPDATE requests, requires a supported
 architecture node selector and digest references, and denies absent,
-tampered or policy-incompatible evidence. It does not fetch attestations
-from a registry, does not validate the admitted Pod against a rendered
+tampered or policy-incompatible evidence. It in this legacy example uses locally provisioned attestations (the production extension supports registry discovery), does not validate the admitted Pod against a rendered
 deployment's exact raw-byte hash, and rejects deployment-bound evidence in
-this image-only gate. Keep the evidence set refreshed through a protected
-distribution workflow; restart to reload. HTTPS is required; restrict
+this image-only gate. Keep evidence refreshed through a protected distribution workflow; policy files are reloaded on access at the configured interval. HTTPS is required; restrict
 network reachability to the API server. The test suite exercises actual
 TLS on loopback, not a live cluster.
 
@@ -270,11 +268,10 @@ webhooks:
 `--cache` is an in-process capped cache of integrity-verified immutable layer
 metadata. Cache keys include compressed digest, size, media type, DiffID and
 parser feature selection; cache hits consume the same logical bytes, entries
-and metadata budgets. No untrusted persisted or cross-process cache is
-accepted. `--baseline`/ `--baseline-layout` automatically shares it across
+and metadata budgets. A separate persistent compressed-byte cache is available; cached bytes are revalidated and parsed on every hit. `--baseline`/ `--baseline-layout` automatically shares it across
 both scans. `--parallel 1..4` bounds concurrent platform inspection and
 preserves result order. Per-image limits still apply; memory can increase
-with concurrency. AMD64/ARM64 Linux remain the supported targets.
+with concurrency. AMD64/ARM64 Linux remain the fully modeled deep-ABI targets; the production extension adds explicit architecture-only RISC-V 64, PPC64LE and S390X.
 
 `--format json|text|junit|sarif`; use `render --report report.json --format junit|sarif`
 to convert without a rescan. SARIF deliberately records container paths as

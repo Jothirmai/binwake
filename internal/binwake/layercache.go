@@ -53,15 +53,22 @@ func (c *LayerCache) read(ctx context.Context, img v1.Image, desc v1.Descriptor,
 		}
 		return x.entries, x.raw, nil
 	}
-	layer, e := img.LayerByDigest(desc.Digest)
-	if e != nil {
-		return nil, 0, e
-	}
 	before := int64(0)
 	if meta != nil {
 		before = *meta
 	}
-	entries, raw, e := readLayer(ctx, layer, desc, diff, maxRaw, maxEntries, meta, o.Dependencies, o.ShellDelegation, o)
+	var entries []layerEntry
+	var raw int64
+	var e error
+	if o.DiskCache != nil {
+		entries, raw, e = o.DiskCache.read(ctx, img, desc, diff, maxRaw, maxEntries, meta, o)
+	} else {
+		var layer v1.Layer
+		layer, e = img.LayerByDigest(desc.Digest)
+		if e == nil {
+			entries, raw, e = readLayer(ctx, layer, desc, diff, maxRaw, maxEntries, meta, o.Dependencies, o.ShellDelegation, o)
+		}
+	}
 	if e != nil {
 		return nil, 0, e
 	}

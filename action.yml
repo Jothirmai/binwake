@@ -7,6 +7,30 @@ inputs:
   image:
     description: Registry image reference to inspect (prefer immutable digest).
     required: true
+  release-version:
+    description: Optional exact release version to use instead of compiling source.
+    default: ''
+  release-sha256:
+    description: Independently trusted SHA-256 of the matching native release archive.
+    default: ''
+  policy-file:
+    description: Optional workspace-relative semantic scan policy JSON.
+    default: ''
+  cache-dir:
+    description: Optional private persistent compressed-layer cache directory.
+    default: ''
+  cache-bytes:
+    description: Persistent cache byte cap.
+    default: ''
+  arm64-target:
+    description: Declared Go ARM64 target profile (example v8.0,lse).
+    default: ''
+  strict-binding:
+    description: Fail closed on incompatible candidate symbol types and COPY sizes.
+    default: 'false'
+  discover-plugins:
+    description: Discover recognized language-native plugin paths with an explicit plugin loader.
+    default: 'false'
   platform:
     description: all, linux/amd64, or linux/arm64
     default: all
@@ -89,7 +113,8 @@ outputs:
 runs:
   using: composite
   steps:
-    - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+    - if: inputs.release-version == ''
+      uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
       with:
         go-version: '1.27.5'
         cache: false
@@ -97,6 +122,14 @@ runs:
       id: scan
       shell: bash
       env:
+        BINWAKE_RELEASE: ${{ inputs.release-version }}
+        BINWAKE_RELEASE_SHA: ${{ inputs.release-sha256 }}
+        BINWAKE_POLICY_FILE: ${{ inputs.policy-file }}
+        BINWAKE_CACHE_DIR: ${{ inputs.cache-dir }}
+        BINWAKE_CACHE_BYTES: ${{ inputs.cache-bytes }}
+        BINWAKE_ARM64_TARGET: ${{ inputs.arm64-target }}
+        BINWAKE_STRICT_BINDING: ${{ inputs.strict-binding }}
+        BINWAKE_DISCOVER_PLUGINS: ${{ inputs.discover-plugins }}
         BINWAKE_IMAGE: ${{ inputs.image }}
         BINWAKE_PLATFORM: ${{ inputs.platform }}
         BINWAKE_COMMAND: ${{ inputs.command }}
@@ -126,12 +159,33 @@ runs:
         binary="$work/binwake"
         export GOTOOLCHAIN=local
         cd "$GITHUB_ACTION_PATH"
-        source_version="source-$({ sha256sum go.mod go.sum; find cmd internal -type f -name '*.go' -print0 | sort -z | xargs -0 sha256sum; } | sha256sum | cut -d ' ' -f1)"
-        CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags "-X main.version=$source_version" -o "$binary" ./cmd/binwake
-        args=(check --format json --platform "$BINWAKE_PLATFORM" --timeout "$BINWAKE_TIMEOUT" --parallel "$BINWAKE_PARALLEL")
-        for opt in ABI ARCHIVE_STRICT PERMISSIONS CACHE; do
+        if [[ -n "$BINWAKE_RELEASE" ]]; then
+          [[ "$BINWAKE_RELEASE" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ && "$BINWAKE_RELEASE_SHA" =~ ^[0-9a-f]{64}$ ]] || { echo "release verification requires exact version and trusted archive SHA-256" >&2; exit 2; }
+          case "$(uname -m)" in x86_64) arch=amd64;; aarch64) arch=arm64;; riscv64) arch=riscv64;; ppc64le) arch=ppc64le;; s390x) arch=s390x;; *) exit 2;; esac
+          archive="$work/release.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 100000000 --output "$archive" "https://github.com/Jothirmai/binwake/releases/download/$BINWAKE_RELEASE/binwake-$BINWAKE_RELEASE-linux-$arch.tar.gz"
+          bash scripts/install-release.sh "$archive" "$BINWAKE_RELEASE_SHA" "$binary"
+          [[ "$("$binary" version)" == "$BINWAKE_RELEASE" ]] || { echo "release version mismatch" >&2; exit 2; }
+        else
+          [[ -z "$BINWAKE_RELEASE_SHA" ]] || { echo "release-sha256 requires release-version" >&2; exit 2; }
+          source_version="source-$({ sha256sum go.mod go.sum; find cmd internal -type f -name '*.go' -print0 | sort -z | xargs -0 sha256sum; } | sha256sum | cut -d ' ' -f1)"
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -buildvcs=false -ldflags "-X main.version=$source_version" -o "$binary" ./cmd/binwake
+        fi
+        args=(check --format json --timeout "$BINWAKE_TIMEOUT" --parallel "$BINWAKE_PARALLEL")
+        if [[ "$BINWAKE_PLATFORM" != all || -z "$BINWAKE_POLICY_FILE" ]]; then args+=(--platform "$BINWAKE_PLATFORM"); fi
+        if [[ -n "$BINWAKE_POLICY_FILE" ]]; then
+          policy="$BINWAKE_POLICY_FILE"; [[ "$policy" == /* ]] || policy="$GITHUB_WORKSPACE/$policy"
+          args+=(--policy-file "$policy")
+        fi
+        if [[ -n "$BINWAKE_CACHE_DIR" ]]; then
+          cache_dir="$BINWAKE_CACHE_DIR"; [[ "$cache_dir" == /* ]] || cache_dir="$GITHUB_WORKSPACE/$cache_dir"
+          args+=(--cache-dir "$cache_dir")
+        fi
+        if [[ -n "$BINWAKE_CACHE_BYTES" ]]; then args+=(--cache-bytes "$BINWAKE_CACHE_BYTES"); fi
+        if [[ -n "$BINWAKE_ARM64_TARGET" ]]; then args+=(--arm64-target "$BINWAKE_ARM64_TARGET"); fi
+        for opt in ABI ARCHIVE_STRICT PERMISSIONS CACHE STRICT_BINDING DISCOVER_PLUGINS; do
           var="BINWAKE_$opt"
-          case "$opt" in ABI) flag=abi;; ARCHIVE_STRICT) flag=strict-archive-architecture;; PERMISSIONS) flag=permissions;; CACHE) flag=cache;; esac
+          case "$opt" in ABI) flag=abi;; ARCHIVE_STRICT) flag=strict-archive-architecture;; PERMISSIONS) flag=permissions;; CACHE) flag=cache;; STRICT_BINDING) flag=strict-binding;; DISCOVER_PLUGINS) flag=discover-plugins;; esac
           case "${!var}" in true) args+=("--$flag");; false);; *) echo "$flag must be true or false" >&2; exit 2;; esac
         done
         if [[ -n "$BINWAKE_AMD64_LEVEL" ]]; then args+=(--amd64-level "$BINWAKE_AMD64_LEVEL"); fi

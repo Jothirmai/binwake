@@ -41,11 +41,13 @@ type workloadContainer struct {
 	SecurityContext         securityContext
 }
 type podSpec struct {
-	Containers, InitContainers []workloadContainer
-	NodeSelector               map[string]string
-	SecurityContext            securityContext
-	RuntimeClassName           string
-	Affinity                   json.RawMessage
+	NodeName, SchedulerName                         string
+	OS                                              struct{ Name string }
+	Containers, InitContainers, EphemeralContainers []workloadContainer
+	NodeSelector                                    map[string]string
+	SecurityContext                                 securityContext
+	RuntimeClassName                                string
+	Affinity                                        json.RawMessage
 }
 type podTemplate struct{ Spec podSpec }
 type workload struct {
@@ -63,6 +65,7 @@ type workload struct {
 // Use the exact image digest and a single named container, never fetch cluster data.
 type Deployment struct {
 	Hash, Platform string
+	Name, Role     string
 	image          string
 	pod            podSpec
 	container      workloadContainer
@@ -131,7 +134,9 @@ func ParseDeployment(b []byte, container string) (*Deployment, error) {
 			}
 			return nil, err
 		}
-		d.Hash = shaBytes(append(append([]byte{}, b...), []byte(fmt.Sprintf("\x00%d\x00%s", i, d.container.Name))...))
+		if err := bindDeployment(d, value); err != nil {
+			return nil, err
+		}
 		candidates = append(candidates, d)
 	}
 	if len(candidates) != 1 {
@@ -208,7 +213,7 @@ func deploymentFromWorkload(w workload, container string) (*Deployment, error) {
 	default:
 		return nil, fmt.Errorf("unsupported Kubernetes workload kind %q", w.Kind)
 	}
-	all := append(append([]workloadContainer{}, spec.Containers...), spec.InitContainers...)
+	all := append(append(append([]workloadContainer{}, spec.Containers...), spec.InitContainers...), spec.EphemeralContainers...)
 	if container == "" && len(all) == 1 {
 		container = all[0].Name
 	}
@@ -239,7 +244,7 @@ func deploymentFromWorkload(w workload, container string) (*Deployment, error) {
 	if os := spec.NodeSelector["kubernetes.io/os"]; os != "" && os != "linux" {
 		return nil, fmt.Errorf("unsupported workload node operating system")
 	}
-	return &Deployment{Platform: p, image: c.Image, pod: spec, container: c}, nil
+	return &Deployment{Platform: p, Name: c.Name, image: c.Image, pod: spec, container: c}, nil
 }
 func (d *Deployment) apply(cfg *v1.ConfigFile, platform, root string) *failure {
 	unknown := func(msg string) *failure { return issue(Unknown, "DEPLOYMENT_CONTEXT_UNSUPPORTED", msg, "") }
@@ -254,6 +259,9 @@ func (d *Deployment) apply(cfg *v1.ConfigFile, platform, root string) *failure {
 		return issue(Fail, "DEPLOYMENT_PLATFORM_MISMATCH", "Workload node architecture differs from scanned image", "")
 	}
 	c, p := d.container, d.pod
+	if p.NodeName != "" || p.SchedulerName != "" && p.SchedulerName != "default-scheduler" || p.OS.Name != "" && p.OS.Name != "linux" {
+		return unknown("Direct node assignment, custom scheduling or non-Linux Pod OS is not verified")
+	}
 	if len(c.EnvFrom) > 0 || p.RuntimeClassName != "" || len(p.Affinity) > 0 && !bytes.Equal(p.Affinity, []byte("null")) {
 		return unknown("envFrom, runtime class or affinity require external workload context")
 	}
@@ -289,36 +297,46 @@ func (d *Deployment) apply(cfg *v1.ConfigFile, platform, root string) *failure {
 		}
 		return issue(Unknown, "DEPLOYMENT_MOUNT_UNVERIFIED", "Mounted files can hide image startup paths or change loader search; external volume contents are not available", "")
 	}
-	if len(c.Command) > 0 {
-		cfg.Config.Entrypoint = append([]string{}, c.Command...)
-	}
-	if len(c.Args) > 0 {
-		cfg.Config.Cmd = append([]string{}, c.Args...)
-	}
-	for _, v := range append(append([]string{}, c.Command...), c.Args...) {
-		if strings.Contains(v, "$(") || strings.Contains(v, "$$") {
-			return unknown("Kubernetes command/argument variable expansion is not modeled")
-		}
-	}
-	if c.WorkingDir != "" {
-		cfg.Config.WorkingDir = c.WorkingDir
-	}
-	seenEnv := map[string]bool{}
+	// Kubelet expands only previously defined explicit env entries here. Values
+	// from services, ConfigMaps and Secrets are not guessed; unresolved references
+	// are inconclusive. Image ENV is not the kubelet substitution environment.
+	values := map[string]string{}
 	for _, v := range c.Env {
-		if seenEnv[v.Name] {
-			return unknown("Duplicate workload environment name is ambiguous")
+		if _, duplicate := values[v.Name]; duplicate || v.Name == "" || strings.ContainsAny(v.Name, "=\x00") || len(v.ValueFrom) > 0 && !bytes.Equal(v.ValueFrom, []byte("null")) {
+			return unknown("Duplicate, invalid or external workload environment value")
 		}
-		seenEnv[v.Name] = true
-		if len(v.ValueFrom) > 0 && !bytes.Equal(v.ValueFrom, []byte("null")) || strings.Contains(v.Value, "$(") || strings.Contains(v.Value, "$$") || v.Name == "" || strings.ContainsAny(v.Name, "=\x00") {
-			return unknown("External or expanded environment value is not modeled")
+		value, err := expandKubeValue(v.Value, values)
+		if err != nil {
+			return unknown("Unresolved workload environment expansion")
 		}
+		values[v.Name] = value
 		old := cfg.Config.Env[:0]
 		for _, entry := range cfg.Config.Env {
 			if !strings.HasPrefix(entry, v.Name+"=") {
 				old = append(old, entry)
 			}
 		}
-		cfg.Config.Env = append(old, v.Name+"="+v.Value)
+		cfg.Config.Env = append(old, v.Name+"="+value)
+	}
+	for _, field := range []struct {
+		source []string
+		target *[]string
+	}{{c.Command, &cfg.Config.Entrypoint}, {c.Args, &cfg.Config.Cmd}} {
+		if len(field.source) == 0 {
+			continue
+		}
+		var expanded []string
+		for _, v := range field.source {
+			value, err := expandKubeValue(v, values)
+			if err != nil {
+				return unknown("Unresolved workload command/argument expansion")
+			}
+			expanded = append(expanded, value)
+		}
+		*field.target = expanded
+	}
+	if c.WorkingDir != "" {
+		cfg.Config.WorkingDir = c.WorkingDir
 	}
 	sc, pc := c.SecurityContext, p.SecurityContext
 	uid, gid, nonroot := sc.RunAsUser, sc.RunAsGroup, sc.RunAsNonRoot

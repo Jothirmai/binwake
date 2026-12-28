@@ -131,6 +131,16 @@ func elfObjectHeader(b []byte, size int64, requireEntry bool) executable {
 		e.arch = "amd64"
 	case 183:
 		e.arch = "arm64"
+	case 243:
+		e.arch = "riscv64"
+	case 21:
+		if b[5] == 1 {
+			e.arch = "ppc64le"
+		} else {
+			e.arch = "ppc64"
+		}
+	case 22:
+		e.arch = "s390x"
 	case 3:
 		e.arch = "386"
 	case 40:
@@ -138,8 +148,8 @@ func elfObjectHeader(b []byte, size int64, requireEntry bool) executable {
 	default:
 		e.arch = fmt.Sprintf("ELF_MACHINE_%d", machine)
 	}
-	if (machine == 62 || machine == 183) && (b[4] != 2 || b[5] != 1) {
-		return bad("native AMD64/ARM64 ELF must be little-endian ELF64")
+	if (machine == 62 || machine == 183 || machine == 243 || machine == 21 && e.arch == "ppc64le") && (b[4] != 2 || b[5] != 1) || machine == 22 && (b[4] != 2 || b[5] != 2) {
+		return bad("ELF class or byte order does not match the supported architecture")
 	}
 	typ := order.Uint16(b[16:18])
 	e.objectType = typ

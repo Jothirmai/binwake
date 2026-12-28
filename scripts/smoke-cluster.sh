@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Own isolated kind cluster only. Never use the caller's existing kubeconfig.
+set -euo pipefail
+bin="$(realpath "${1:?versioned native executable}")"
+base="$(cd "$(dirname "$0")/.." && pwd)"
+tmp="$(mktemp -d)"
+cluster="binwake-test-$(python3 -c 'import secrets;print(secrets.token_hex(4))')"
+export KUBECONFIG="$tmp/kubeconfig"
+cleanup(){ kind delete cluster --name "$cluster" >/dev/null 2>&1 || true; docker image rm "$cluster:local" >/dev/null 2>&1 || true; rm -rf "$tmp"; }
+trap cleanup EXIT
+for exe in kind kubectl helm docker openssl; do command -v "$exe" >/dev/null || { echo "$exe unavailable"; exit 2; }; done
+arch="$(go env GOARCH)"
+[[ "$arch" == amd64 || "$arch" == arm64 ]]
+kind create cluster --name "$cluster" --wait 120s --kubeconfig "$KUBECONFIG"
+mkdir -p "$tmp/image"
+cp "$bin" "$tmp/image/binwake"
+cp /etc/ssl/certs/ca-certificates.crt "$tmp/image/"
+docker build -f "$base/deploy/Dockerfile.admission" -t "$cluster:local" "$tmp/image"
+kind load docker-image "$cluster:local" --name "$cluster"
+kubectl create namespace binwake-system
+kubectl create namespace binwake-trial
+# Generate a known local OCI fixture; no inspected image is executed in this test.
+python3 - "$base" "$tmp" "$arch" <<'PY'
+import pathlib,runpy,sys
+base,tmp=map(pathlib.Path,sys.argv[1:3]);arch=sys.argv[3]
+m=runpy.run_path(str(base/"scripts/benchmark-contract.py"))
+for case,files,_,_,startup,user in m["cases"](arch,0):
+    if case=="native-match":m["layout"](tmp/"fixture",arch,files,startup,user)
+PY
+"$bin" check --platform "linux/$arch" --format json --layout "$tmp/fixture" > "$tmp/base.json"
+digest="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["root_digest"])' "$tmp/base.json")"
+cat > "$tmp/pod.yaml" <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fixture
+  namespace: binwake-trial
+spec:
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  nodeSelector:
+    kubernetes.io/arch: $arch
+  containers:
+  - name: fixture
+    image: example.invalid/fixture@$digest
+    command: ["/app"]
+YAML
+kubectl create --dry-run=server -f "$tmp/pod.yaml" -o json > "$tmp/defaulted.json"
+"$bin" check --abi --deployment "$tmp/defaulted.json" --container fixture --format json --layout "$tmp/fixture" > "$tmp/report.json"
+openssl genpkey -algorithm ED25519 -out "$tmp/private.pem"
+openssl pkey -in "$tmp/private.pem" -pubout -out "$tmp/public.pem"
+"$bin" attest --key "$tmp/private.pem" --report "$tmp/report.json" > "$tmp/envelope.json"
+python3 - "$tmp" "$arch" <<'PY'
+import json,pathlib,sys
+p=pathlib.Path(sys.argv[1]);r=json.loads((p/"report.json").read_text())
+(p/"policy.json").write_text(json.dumps({"mode":"deployment","platforms":["linux/"+sys.argv[2]],"policy_hash":r["policy_hash"],"checks":["startup","dependencies","symbol-availability"],"attestations":{r["contract_hash"]:json.loads((p/"envelope.json").read_text())}}))
+PY
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=binwake-admission.binwake-system.svc' -addext 'subjectAltName=DNS:binwake-admission.binwake-system.svc' -keyout "$tmp/tls.key" -out "$tmp/tls.crt" >/dev/null 2>&1
+kubectl -n binwake-system create configmap binwake-policy --from-file="$tmp/policy.json"
+kubectl -n binwake-system create secret generic binwake-public --from-file="$tmp/public.pem"
+kubectl -n binwake-system create secret tls binwake-tls --cert="$tmp/tls.crt" --key="$tmp/tls.key"
+ca="$(base64 -w0 "$tmp/tls.crt")"
+helm lint "$base/deploy/helm/binwake" --set-string "image=$cluster:local" --set-string "caBundle=$ca"
+helm upgrade --install binwake "$base/deploy/helm/binwake" -n binwake-system --set-string "image=$cluster:local" --set-string "caBundle=$ca" --set-string publicKeySecret=binwake-public --set replicas=1 --wait --timeout 120s
+kubectl label namespace binwake-trial binwake-startup-contract=enforce
+# Exact API-defaulted spec accepted, mutated command rejected via actual API admission.
+sed 's|command: \["/app"\]|command: ["/does-not-exist"]|' "$tmp/pod.yaml" > "$tmp/mutated.yaml"
+denied=false
+for i in {1..20}; do
+  if ! kubectl create --dry-run=server -f "$tmp/mutated.yaml" > "$tmp/denied.log" 2>&1 && grep -q 'no trusted fresh evidence\|no trusted Binwake evidence' "$tmp/denied.log";then
+    denied=true;break
+  fi
+  sleep 1
+done
+[[ "$denied" == true ]] || { cat "$tmp/denied.log" >&2;echo 'mutated Pod not denied by Binwake' >&2;exit 1; }
+kubectl create --dry-run=server -f "$tmp/pod.yaml" -o json > "$tmp/allowed.json"
+echo 'Live kind API admission accepted exact contract and rejected mutated command'

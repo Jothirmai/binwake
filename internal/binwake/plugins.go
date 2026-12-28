@@ -5,6 +5,7 @@ import (
 	"errors"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"path"
+	"sort"
 	"strings"
 )
 
@@ -14,6 +15,31 @@ import (
 func (f *filesystem) checkDeclaredPlugins(cfg *v1.ConfigFile, arch string, r *Result) {
 	roots, _ := scopePaths(f.options.Plugins)
 	fail := func(x *failure) { r.Status = x.status; r.Findings = append(r.Findings, x.finding) }
+	if f.options.DiscoverPlugins {
+		seen := map[string]bool{}
+		for _, p := range roots {
+			seen[p] = true
+		}
+		var discovered []string
+		for p, n := range f.nodes {
+			if n.kind != tar.TypeReg || n.exe.format != "ELF" || seen[p] {
+				continue
+			}
+			if strings.HasSuffix(p, ".node") || strings.HasSuffix(p, ".so") && (strings.Contains(p, "/site-packages/") || strings.Contains(p, "/dist-packages/") || strings.Contains(p, "/jvm/") || strings.Contains(p, "/jni/")) {
+				discovered = append(discovered, p)
+			}
+		}
+		if len(discovered)+len(roots) > 128 {
+			fail(issue(Unknown, "PLUGIN_DISCOVERY_LIMIT", "Discovered native plugins exceed the bounded graph budget", ""))
+			return
+		}
+		sort.Strings(discovered)
+		roots = append(roots, discovered...)
+		if len(roots) == 0 {
+			r.Findings = append(r.Findings, Finding{Code: "PLUGIN_DISCOVERY_EMPTY", Message: "No recognized language-specific native plugin paths found; this is not proof of absence of arbitrary dynamic loading."})
+			return
+		}
+	}
 	wd := cfg.Config.WorkingDir
 	if wd == "" {
 		wd = "/"

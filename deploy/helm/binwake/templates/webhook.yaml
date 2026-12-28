@@ -1,0 +1,26 @@
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: {{ .Release.Name }}-{{ .Release.Namespace }}-startup-contract
+webhooks:
+- name: startup-contract.binwake.example.com
+  admissionReviewVersions: [v1]
+  sideEffects: None
+  failurePolicy: Fail
+  timeoutSeconds: 5
+  namespaceSelector:
+    matchLabels:
+      {{ .Values.namespaceLabel | quote }}: {{ .Values.namespaceLabelValue | quote }}
+  clientConfig:
+    service:
+      namespace: {{ .Release.Namespace }}
+      name: {{ .Release.Name }}-admission
+      path: /validate
+      port: 443
+    caBundle: {{ required "trusted webhook CA bundle (base64 PEM) required" .Values.caBundle | quote }}
+  rules:
+  - apiGroups: [""]
+    apiVersions: [v1]
+    resources: [pods, pods/ephemeralcontainers]
+    operations: [CREATE, UPDATE]
+    scope: Namespaced

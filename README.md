@@ -243,3 +243,7 @@ bash scripts/build-release.sh v1.0.0
 CI tests on native Linux AMD64 and ARM64 runners, including packaged executable smoke tests, and exercises the composite Action against a loopback fixture registry. After all gates pass on main, CI publishes a new VERSION (only if it does not already have a release), with Linux AMD64 and ARM64 archives, SHA-256 checksums and third-party notices using Go 1.27.5. Builds with the same toolchain and source produce reproducible archives. The local test suite includes a read-only loopback registry with Basic authentication, virtual filesystem edge cases, supported compression, integrity failures and native startup-chain checks. The optional real-image verification script uses only public immutable image reads.
 
 License: Apache-2.0.
+
+### Production-readiness development extension
+
+See [production-readiness](docs/production-readiness.md) for canonical deployment-bound admission, signed evidence lifecycle, OCI referrers, optional native runtime evidence, persistent verified cache, additional architecture headers, policy/batch commands, verified release installation and corpus tooling. These are development features, not the published Marketplace release.

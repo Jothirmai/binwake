@@ -8,14 +8,17 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 )
 
 const PredicateType = "https://github.com/Jothirmai/binwake/startup-contract/v1"
 const signatureDomain = "binwake-startup-contract-v1\x00"
 
 type Predicate struct {
-	Version string `json:"tool_version"`
-	Report  Report `json:"report"`
+	Version   string    `json:"tool_version"`
+	Report    Report    `json:"report"`
+	IssuedAt  time.Time `json:"issued_at,omitempty"`
+	ExpiresAt time.Time `json:"expires_at,omitempty"`
 }
 type Subject struct {
 	Name   string            `json:"name"`
@@ -34,6 +37,10 @@ type Envelope struct {
 type VerificationPolicy struct {
 	Digest, PolicyHash, ContractHash string
 	Platforms, Checks                []string
+	MaxAge                           time.Duration
+	Now                              time.Time
+	AllowedVersions                  []string
+	RequireExpiry                    bool
 }
 
 func validateReport(r Report) error {
@@ -67,10 +74,20 @@ func NewPredicate(r Report, version string) (Predicate, error) {
 	if version == "" || version == "dev" || r.ToolVersion != version {
 		return Predicate{}, fmt.Errorf("attestation requires a versioned build")
 	}
-	return Predicate{Version: version, Report: r}, nil
+	now := time.Now().UTC()
+	return Predicate{Version: version, Report: r, IssuedAt: now, ExpiresAt: now.Add(24 * time.Hour)}, nil
 }
 func SignReport(r Report, version string, key ed25519.PrivateKey) (Envelope, error) {
+	return SignReportUntil(r, version, key, time.Now().UTC(), 24*time.Hour)
+}
+
+func SignReportUntil(r Report, version string, key ed25519.PrivateKey, now time.Time, lifetime time.Duration) (Envelope, error) {
+	if lifetime <= 0 || lifetime > 30*24*time.Hour || now.IsZero() {
+		return Envelope{}, fmt.Errorf("invalid attestation lifetime")
+	}
 	p, e := NewPredicate(r, version)
+	p.IssuedAt = now.UTC()
+	p.ExpiresAt = p.IssuedAt.Add(lifetime)
 	if e != nil {
 		return Envelope{}, e
 	}
@@ -92,6 +109,12 @@ func VerifyReport(env Envelope, key ed25519.PublicKey, p VerificationPolicy) (St
 	if err := json.Unmarshal(env.Payload, &s); err != nil {
 		return s, err
 	}
+	return VerifyStatement(s, p)
+}
+
+// VerifyStatement checks policy on an already cryptographically verified statement.
+// It must never be used as a substitute for verifying its signature.
+func VerifyStatement(s Statement, p VerificationPolicy) (Statement, error) {
 	r := s.Predicate.Report
 	if s.Type != "https://in-toto.io/Statement/v1" || s.PredicateType != PredicateType || len(s.Subject) != 1 || !validDigest(r.RootDigest) || s.Subject[0].Digest["sha256"] != r.RootDigest[7:] {
 		return s, fmt.Errorf("invalid in-toto subject")
@@ -101,6 +124,29 @@ func VerifyReport(env Envelope, key ed25519.PublicKey, p VerificationPolicy) (St
 	}
 	if !validDigest(p.Digest) || !validDigest(p.PolicyHash) || r.RootDigest != p.Digest || r.PolicyHash != p.PolicyHash || r.ContractHash != p.ContractHash {
 		return s, fmt.Errorf("attestation does not match expected image, scan policy or deployment context")
+	}
+	now := p.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	issued, expires := s.Predicate.IssuedAt, s.Predicate.ExpiresAt
+	if issued.IsZero() || expires.IsZero() {
+		if p.RequireExpiry || p.MaxAge > 0 {
+			return s, fmt.Errorf("attestation missing signed freshness evidence")
+		}
+	} else if expires.Before(issued) || expires.Sub(issued) > 30*24*time.Hour || issued.After(now.Add(2*time.Minute)) || !now.Before(expires) || p.MaxAge > 0 && now.Sub(issued) > p.MaxAge {
+		return s, fmt.Errorf("attestation expired, too old or has invalid timestamps")
+	}
+	if len(p.AllowedVersions) > 0 {
+		ok := false
+		for _, v := range p.AllowedVersions {
+			if v == s.Predicate.Version {
+				ok = true
+			}
+		}
+		if !ok {
+			return s, fmt.Errorf("scanner version not trusted")
+		}
 	}
 	if len(p.Platforms) == 0 || len(p.Checks) == 0 {
 		return s, fmt.Errorf("verification requires explicit platform and check policy")

@@ -264,7 +264,7 @@ func (f *filesystem) inspectScope(cfg *v1.ConfigFile, arch string, r *Result) {
 				}
 			}
 			if f.options.ABI && n.abi != nil {
-				if fail := checkCPU(n.abi, f.options.AMD64Level, p); fail != nil {
+				if fail := checkCPU(n.abi, f.options, p); fail != nil {
 					add(fail.status, fail.finding.Code, fail.finding.Message, p)
 				}
 			}

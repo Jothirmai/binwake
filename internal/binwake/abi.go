@@ -8,15 +8,20 @@ import (
 )
 
 const maxABISymbols = 32768
+const maxABIRelocations = 262144 // relocation count is independent of symbol count
 
 type abiSymbol struct {
 	name, version string
 	hidden        bool
+	typ           byte
+	size          uint64
+	copy          bool
 }
 type abiInfo struct {
 	exports, imports []abiSymbol
 	problem          string
 	cpuLevel         int
+	armLevel         string
 }
 
 func (a abiInfo) cost() int64 {
@@ -39,6 +44,12 @@ func inspectABI(b []byte, size int64, d dynamicInfo) (a abiInfo) {
 	if d.object.arch != "amd64" && d.object.arch != "arm64" {
 		return bad("unsupported ELF ABI")
 	}
+	lev, arm, err := goISA(b, d.object.arch)
+	if err != nil {
+		return bad(err.Error())
+	}
+	a.cpuLevel = lev
+	a.armLevel = arm
 	bo := binary.LittleEndian
 	phoff := bo.Uint64(b[32:40])
 	ents, num := uint64(bo.Uint16(b[54:56])), uint64(bo.Uint16(b[56:58]))
@@ -214,14 +225,16 @@ func inspectABI(b []byte, size int64, d dynamicInfo) (a abiInfo) {
 	// Only strong undefined symbols referenced by a file-backed dynamic
 	// relocation are required. Lazy PLT references are a contract requirement.
 	used := map[uint64]bool{}
+	var relocations uint64
 	copies := map[uint64]bool{}
 	reloc := func(addr, n, entry uint64) bool {
 		if n == 0 {
 			return true
 		}
-		if entry == 0 || n%entry != 0 || n/entry > maxABISymbols {
+		if entry == 0 || n%entry != 0 || n/entry > maxABIRelocations-relocations {
 			return false
 		}
+		relocations += n / entry
 		data, e := versionBytes(b, addr)
 		if e != nil || n > uint64(len(data)) {
 			return false
@@ -322,7 +335,7 @@ func inspectABI(b []byte, size int64, d dynamicInfo) (a abiInfo) {
 		if total > 1<<20 || strings.ContainsAny(name, "\r\n") {
 			return bad("symbol text budget exceeded")
 		}
-		s := abiSymbol{name: name}
+		s := abiSymbol{name: name, typ: typ, size: bo.Uint64(p[16:]), copy: copies[i]}
 		if vers != nil {
 			v := bo.Uint16(vers[i*2:])
 			idx := v & 0x7fff
@@ -356,13 +369,17 @@ func inspectABI(b []byte, size int64, d dynamicInfo) (a abiInfo) {
 	return a
 }
 
-func checkCPU(a *abiInfo, level int, p string) *failure {
+func checkCPU(a *abiInfo, o Options, p string) *failure {
 	if a == nil || a.problem != "" {
 		msg := "ABI metadata unavailable"
 		if a != nil {
 			msg = a.problem
 		}
 		return issue(Unknown, "ABI_METADATA_INCOMPLETE", msg, p)
+	}
+	level := o.AMD64Level
+	if f := checkARM(a, o.ARM64Target, p); f != nil {
+		return f
 	}
 	if a.cpuLevel > 1 && level == 0 {
 		return issue(Unknown, "CPU_TARGET_UNSPECIFIED", "ELF declares an elevated x86 ISA requirement; specify --amd64-level", p)
@@ -374,10 +391,10 @@ func checkCPU(a *abiInfo, level int, p string) *failure {
 }
 
 func (d *dependencyResolver) checkABI(order []string) *failure {
-	exports := map[string]map[string]bool{}
+	exports := map[string]map[string][]abiSymbol{}
 	for _, p := range order {
 		a := d.objects[p].n.abi
-		if f := checkCPU(a, d.fs.options.AMD64Level, p); f != nil {
+		if f := checkCPU(a, d.fs.options, p); f != nil {
 			return f
 		}
 		for _, s := range a.exports {
@@ -385,11 +402,13 @@ func (d *dependencyResolver) checkABI(order []string) *failure {
 				return issue(Unknown, "ABI_BUDGET", "Symbol graph budget exceeded", p)
 			}
 			if exports[s.name] == nil {
-				exports[s.name] = map[string]bool{}
+				exports[s.name] = map[string][]abiSymbol{}
 			}
-			exports[s.name][s.version] = true
+			exports[s.name][s.version] = append(exports[s.name][s.version], s)
 			if !s.hidden {
-				exports[s.name][""] = true
+				if s.version != "" {
+					exports[s.name][""] = append(exports[s.name][""], s)
+				}
 			}
 		}
 	}
@@ -402,7 +421,7 @@ func (d *dependencyResolver) checkABI(order []string) *failure {
 			if s.version != "" && d.loader != "glibc" {
 				return issue(Unknown, "ABI_VERSION_UNSUPPORTED", "Non-glibc symbol version lookup is not modeled", p)
 			}
-			if !exports[s.name][s.version] {
+			if len(exports[s.name][s.version]) == 0 {
 				if len(exports[s.name]) > 0 {
 					return issue(Unknown, "ABI_SYMBOL_VERSION_UNVERIFIED", "Symbol name exists but exact version/default binding is not established: "+s.name, p)
 				}
@@ -412,6 +431,26 @@ func (d *dependencyResolver) checkABI(order []string) *failure {
 					f.finding.Expected += "@" + s.version
 				}
 				return f
+			}
+			if d.fs.options.StrictBinding {
+				providers := exports[s.name][s.version]
+				matching := 0
+				for _, provider := range providers {
+					if d.fs.spend(1) != nil {
+						return issue(Unknown, "ABI_BUDGET", "Symbol provider budget exceeded", p)
+					}
+					if s.typ == 0 || provider.typ == 0 || s.typ == provider.typ || s.typ == 2 && provider.typ == 10 {
+						if !s.copy || s.size == provider.size {
+							matching++
+						}
+					}
+				}
+				if matching == 0 {
+					return issue(Unknown, "ABI_BINDING_UNVERIFIED", "Symbol type or COPY storage size differs from available providers: "+s.name, p)
+				}
+				if matching != len(providers) {
+					return issue(Unknown, "ABI_BINDING_AMBIGUOUS", "Symbol providers disagree on type or COPY storage size: "+s.name, p)
+				}
 			}
 		}
 	}

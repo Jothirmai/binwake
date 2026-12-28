@@ -18,7 +18,7 @@ import (
 var version = "dev"
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "Binwake — native container startup validation\n\nUsage:\n  binwake check [options] IMAGE\n  binwake check [options] --layout DIRECTORY\n  binwake compare --baseline REPORT --candidate REPORT\n  binwake attest --report REPORT --key PRIVATE.pem\n  binwake predicate --report REPORT\n  binwake verify --attestation FILE --key PUBLIC.pem --digest DIGEST --policy-hash HASH --platforms LIST --checks LIST\n  binwake admission --policy FILE --key PUBLIC.pem [--request FILE | --tls-cert FILE --tls-key FILE]\n  binwake render --report REPORT --format junit|sarif\n  binwake version\n\nOptions go before IMAGE. Exit codes: 0 pass, 1 definite failure, 2 incomplete/usage.")
+	fmt.Fprintln(w, "Binwake — native container startup validation\n\nUsage:\n  binwake check [options] IMAGE\n  binwake check [options] --layout DIRECTORY\n  binwake compare --baseline REPORT --candidate REPORT\n  binwake attest --report REPORT --key PRIVATE.pem\n  binwake predicate --report REPORT\n  binwake verify --attestation FILE --key PUBLIC.pem --digest DIGEST --policy-hash HASH --platforms LIST --checks LIST\n  binwake batch --refs FILE [--policy-file FILE]\n  binwake workload --deployment FILE\n  binwake runtime --trusted-image --image IMAGE --report REPORT --platform PLATFORM\n  binwake publish --image IMAGE --attestation FILE --key PUBLIC.pem\n  binwake discover --image IMAGE\n  binwake admission --policy FILE --key PUBLIC.pem [--request FILE | --tls-cert FILE --tls-key FILE]\n  binwake render --report REPORT --format junit|sarif\n  binwake version\n\nOptions go before IMAGE. Exit codes: 0 pass, 1 definite failure, 2 incomplete/usage.")
 }
 func safe(s string) string {
 	return strings.Map(func(r rune) rune {
@@ -51,6 +51,9 @@ func textReport(w io.Writer, r binwake.Report) {
 				fmt.Fprintf(w, " [evidence layer: %s]", safe(f.EvidenceLayer))
 			}
 			fmt.Fprintln(w)
+			if f.Remediation != "" {
+				fmt.Fprintf(w, "    remediation: %s\n", safe(f.Remediation))
+			}
 		}
 	}
 }
@@ -63,10 +66,22 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, version)
 		return 0
 	}
+	if args[0] == "verify-cosign" {
+		return cosignCommand(args[1:], stdout, stderr)
+	}
+	if args[0] == "batch" {
+		return batchCommand(args[1:], stdout, stderr)
+	}
+	if args[0] == "runtime" {
+		return runtimeCommand(args[1:], stdout, stderr)
+	}
+	if args[0] == "workload" {
+		return workloadCommand(args[1:], stdout, stderr)
+	}
 	if args[0] == "admission" {
 		return admissionCommand(args[1:], stdout, stderr)
 	}
-	if args[0] == "render" || args[0] == "compare" || args[0] == "attest" || args[0] == "verify" || args[0] == "predicate" {
+	if args[0] == "render" || args[0] == "compare" || args[0] == "attest" || args[0] == "verify" || args[0] == "predicate" || args[0] == "publish" || args[0] == "discover" {
 		return reportCommand(args, stdout, stderr)
 	}
 	if args[0] != "check" {
@@ -75,25 +90,40 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	flags := flag.NewFlagSet("check", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	o := binwake.DefaultOptions()
-	flags.StringVar(&o.Platform, "platform", "all", "all, linux/amd64, or linux/arm64")
-	flags.StringVar(&o.RequirePlatforms, "require-platforms", "", "comma-separated required selected native platforms")
-	flags.BoolVar(&o.ShellDelegation, "shell-delegation", false, "inspect bounded literal shell exec delegation")
-	flags.BoolVar(&o.ABI, "abi", false, "check relocation symbol availability and declared x86 ISA (enables dependencies)")
-	flags.IntVar(&o.AMD64Level, "amd64-level", 0, "declared target ISA level 1-4 (0 unspecified)")
-	flags.StringVar(&o.Plugins, "plugins", "", "comma-separated declared plugin paths")
-	flags.StringVar(&o.PluginLoader, "plugin-loader", "", "absolute image loader used for independent plugin dependency inspection")
-	flags.BoolVar(&o.ArchiveStrict, "strict-archive-architecture", false, "require every scoped archive ELF to match the native platform")
-	flags.StringVar(&o.Scope, "scope", "", "comma-separated absolute paths for additional ELF and JAR architecture inspection")
-	flags.BoolVar(&o.Permissions, "permissions", false, "verify known launch identity and path mode bits")
+	policyFile, e := policyArgument(args[1:])
+	if e != nil {
+		fmt.Fprintln(stderr, e)
+		return 2
+	}
+	o, e := loadScanPolicy(policyFile)
+	if e != nil {
+		fmt.Fprintln(stderr, e)
+		return 2
+	}
+	flags.String("policy-file", policyFile, "semantic scan policy JSON (explicit flags override selected values)")
+	flags.StringVar(&o.Platform, "platform", o.Platform, "all, linux/amd64, or linux/arm64")
+	flags.StringVar(&o.RequirePlatforms, "require-platforms", o.RequirePlatforms, "comma-separated required selected native platforms")
+	flags.BoolVar(&o.ShellDelegation, "shell-delegation", o.ShellDelegation, "inspect bounded literal shell exec delegation")
+	flags.BoolVar(&o.ABI, "abi", o.ABI, "check relocation symbol availability and declared x86 ISA (enables dependencies)")
+	flags.StringVar(&o.ARM64Target, "arm64-target", o.ARM64Target, "declared ARM64 target e.g. v8.0,lse,crypto")
+	flags.BoolVar(&o.StrictBinding, "strict-binding", o.StrictBinding, "check candidate symbol types and COPY sizes conservatively")
+	flags.BoolVar(&o.DiscoverPlugins, "discover-plugins", o.DiscoverPlugins, "discover recognized language native plugins; requires plugin-loader")
+	flags.IntVar(&o.AMD64Level, "amd64-level", o.AMD64Level, "declared target ISA level 1-4 (0 unspecified)")
+	flags.StringVar(&o.Plugins, "plugins", o.Plugins, "comma-separated declared plugin paths")
+	flags.StringVar(&o.PluginLoader, "plugin-loader", o.PluginLoader, "absolute image loader used for independent plugin dependency inspection")
+	flags.BoolVar(&o.ArchiveStrict, "strict-archive-architecture", o.ArchiveStrict, "require every scoped archive ELF to match the native platform")
+	flags.StringVar(&o.Scope, "scope", o.Scope, "comma-separated absolute paths for additional ELF and JAR architecture inspection")
+	flags.BoolVar(&o.Permissions, "permissions", o.Permissions, "verify known launch identity and path mode bits")
 	deploy := flags.String("deployment", "", "rendered Kubernetes workload YAML or JSON file (digest-pinned image)")
 	container := flags.String("container", "", "workload container name")
 	flags.IntVar(&o.Parallel, "parallel", 1, "bounded concurrent platform scans (1-4)")
 	cache := flags.Bool("cache", false, "reuse verified layer metadata in this process")
+	cacheDir := flags.String("cache-dir", "", "persistent verified compressed layer cache directory")
+	cacheBytes := flags.Int64("cache-bytes", 2<<30, "persistent cache capacity in bytes")
 	baseline := flags.String("baseline", "", "compare against registry baseline (JSON comparison output)")
 	baselineLayout := flags.String("baseline-layout", "", "compare against local baseline layout (JSON comparison output)")
-	flags.BoolVar(&o.Dependencies, "dependencies", false, "also inspect bounded ELF shared-library dependency chains")
-	flags.StringVar(&o.Command, "command", "", "literal executable override (no shell expansion)")
+	flags.BoolVar(&o.Dependencies, "dependencies", o.Dependencies, "also inspect bounded ELF shared-library dependency chains")
+	flags.StringVar(&o.Command, "command", o.Command, "literal executable override (no shell expansion)")
 	f := flags.String("format", "text", "text, json, junit or sarif")
 	l := flags.String("layout", "", "read a local OCI image layout directory")
 	timeout := flags.Duration("timeout", 3*time.Minute, "overall inspection timeout")
@@ -115,11 +145,20 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "baseline comparison requires JSON format, one baseline and image-only options")
 		return 2
 	}
-	if o.ABI || o.Plugins != "" {
+	if o.ABI || o.Plugins != "" || o.DiscoverPlugins {
 		o.Dependencies = true
 	}
 	if *cache || *baseline != "" || *baselineLayout != "" {
 		o.Cache = binwake.NewLayerCache(64 << 20)
+	}
+	if *cacheDir != "" {
+		c, e := binwake.NewPersistentCache(*cacheDir, *cacheBytes)
+		if e != nil {
+			fmt.Fprintln(stderr, e)
+			return 2
+		}
+		defer c.Close()
+		o.DiskCache = c
 	}
 	if *deploy != "" {
 		d, err := binwake.ReadDeployment(*deploy, *container)

@@ -1,0 +1,18 @@
+# Build and publish an admission image from the reviewed source.
+# Use repo@sha256:... in production; local tag only for isolated kind tests.
+image: ""
+imagePullPolicy: IfNotPresent
+replicas: 2
+policyConfigMap: binwake-policy
+tlsSecret: binwake-tls
+publicKeySecret: ""
+caBundle: ""
+namespaceLabel: binwake-startup-contract
+namespaceLabelValue: enforce
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    cpu: "1"
+    memory: 256Mi

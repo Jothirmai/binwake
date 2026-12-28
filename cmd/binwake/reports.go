@@ -1,12 +1,14 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"binwake/internal/binwake"
 )
@@ -93,8 +95,10 @@ func reportCommand(args []string, out, errOut io.Writer) int {
 	case "predicate", "attest":
 		p := f.String("report", "", "passing report JSON")
 		var key *string
+		var lifetime *time.Duration
 		if args[0] == "attest" {
 			key = f.String("key", "", "Ed25519 PKCS#8 private key PEM")
+			lifetime = f.Duration("lifetime", 24*time.Hour, "signed evidence lifetime (max 30 days)")
 		}
 		if !parse() {
 			return 2
@@ -118,11 +122,62 @@ func reportCommand(args []string, out, errOut io.Writer) int {
 		if e != nil {
 			return fail(e)
 		}
-		env, e := binwake.SignReport(r, version, k)
+		env, e := binwake.SignReportUntil(r, version, k, time.Now(), *lifetime)
 		if e != nil {
 			return fail(e)
 		}
 		return emit(env)
+	case "publish", "discover":
+		ref := f.String("image", "", "digest-pinned registry image")
+		file := f.String("attestation", "", "signed envelope to publish")
+		key := f.String("key", "", "trusted Ed25519 public key (publish)")
+		if !parse() || *ref == "" {
+			return 2
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if args[0] == "discover" {
+			envs, e := binwake.DiscoverEvidence(ctx, *ref)
+			if e != nil {
+				return fail(e)
+			}
+			return emit(envs)
+		}
+		var env binwake.Envelope
+		if e := readJSON(*file, &env); e != nil {
+			return fail(e)
+		}
+		b, e := readLimited(*key, 16<<10)
+		if e != nil {
+			return fail(e)
+		}
+		pub, e := binwake.ParsePublicKey(b)
+		if e != nil {
+			return fail(e)
+		}
+		var s binwake.Statement
+		if e = json.Unmarshal(env.Payload, &s); e != nil {
+			return fail(e)
+		}
+		r := s.Predicate.Report
+		var platforms []string
+		for _, v := range r.Results {
+			if v.Status == binwake.Pass {
+				platforms = append(platforms, v.Platform)
+			}
+		}
+		checks := r.Checks
+		if len(checks) == 0 {
+			checks = []string{"startup"}
+		}
+		if _, e = binwake.VerifyReport(env, pub, binwake.VerificationPolicy{Digest: r.RootDigest, ContractHash: r.ContractHash, PolicyHash: r.PolicyHash, Platforms: platforms, Checks: checks, RequireExpiry: true}); e != nil {
+			return fail(e)
+		}
+		artifact, e := binwake.PublishEvidence(ctx, *ref, env)
+		if e != nil {
+			return fail(e)
+		}
+		return emit(map[string]string{"artifact": artifact})
 	case "verify":
 		p := f.String("attestation", "", "signed envelope")
 		key := f.String("key", "", "trusted Ed25519 public key PEM")
@@ -131,6 +186,8 @@ func reportCommand(args []string, out, errOut io.Writer) int {
 		contract := f.String("contract-hash", "", "expected deployment context hash (empty for image-only)")
 		platforms := f.String("platforms", "", "required comma-separated platforms")
 		checks := f.String("checks", "", "required comma-separated checks")
+		maxAge := f.Duration("max-age", 0, "maximum signed evidence age (0: only enforce declared expiry)")
+		versions := f.String("versions", "", "allowed scanner versions")
 		if !parse() || *platforms == "" || *checks == "" {
 			return 2
 		}
@@ -146,11 +203,18 @@ func reportCommand(args []string, out, errOut io.Writer) int {
 		if e != nil {
 			return fail(e)
 		}
-		s, e := binwake.VerifyReport(env, k, binwake.VerificationPolicy{Digest: *digest, PolicyHash: *policy, ContractHash: *contract, Platforms: strings.Split(*platforms, ","), Checks: strings.Split(*checks, ",")})
+		s, e := binwake.VerifyReport(env, k, binwake.VerificationPolicy{Digest: *digest, PolicyHash: *policy, ContractHash: *contract, Platforms: strings.Split(*platforms, ","), Checks: strings.Split(*checks, ","), MaxAge: *maxAge, AllowedVersions: splitNonempty(*versions)})
 		if e != nil {
 			return fail(e)
 		}
 		return emit(s)
 	}
 	return 2
+}
+
+func splitNonempty(s string) []string {
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, ",")
 }

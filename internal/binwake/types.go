@@ -24,6 +24,7 @@ type Finding struct {
 	Actual        string `json:"actual,omitempty"`
 	Target        string `json:"target,omitempty"`
 	EvidenceLayer string `json:"evidence_layer,omitempty"`
+	Remediation   string `json:"remediation,omitempty"`
 }
 type Step struct {
 	Role         string `json:"role"`
@@ -60,6 +61,15 @@ type Report struct {
 }
 
 func (r *Report) finish() {
+	for i := range r.Results {
+		if r.Results[i].Status == Pass || r.Results[i].Status == Skipped {
+			continue
+		}
+		for j := range r.Results[i].Findings {
+			f := &r.Results[i].Findings[j]
+			f.Remediation = remediation(f.Code)
+		}
+	}
 	r.Status = Pass
 	inspected := false
 	for _, x := range r.Results {
@@ -101,27 +111,31 @@ type Options struct {
 	MaxUncompressed  int64
 	MaxEntries       int
 	MaxImages        int
-	ABI              bool        // opt-in dynamic symbol inventory and declared CPU requirements
-	AMD64Level       int         // declared target ISA level (1-4; zero means unspecified)
-	Plugins          string      // comma-separated declared plugin objects
-	PluginLoader     string      // explicit loader path for independent plugin model
-	ArchiveStrict    bool        // require every JAR member to match target, including fat JARs
-	Scope            string      // comma-separated absolute directories or paths
-	Permissions      bool        // check explicit numeric launch identity
-	Deployment       *Deployment // optional normalized workload launch context
-	Parallel         int         // maximum concurrent platform scans (1-4)
-	Cache            *LayerCache // bounded per-scan verified layer metadata cache
-	Dependencies     bool        // opt-in static DT_NEEDED validation
-	ShellDelegation  bool        // opt-in literal shell delegation
-	RequirePlatforms string      // comma-separated native platforms
+	ABI              bool             // opt-in dynamic symbol inventory and declared CPU requirements
+	ARM64Target      string           // declared ARM64 Go ISA and optional features
+	StrictBinding    bool             // fail closed when candidate symbol types/COPY sizes disagree
+	DiscoverPlugins  bool             // discover language-specific native plugin objects
+	AMD64Level       int              // declared target ISA level (1-4; zero means unspecified)
+	Plugins          string           // comma-separated declared plugin objects
+	PluginLoader     string           // explicit loader path for independent plugin model
+	ArchiveStrict    bool             // require every JAR member to match target, including fat JARs
+	Scope            string           // comma-separated absolute directories or paths
+	Permissions      bool             // check explicit numeric launch identity
+	Deployment       *Deployment      // optional normalized workload launch context
+	Parallel         int              // maximum concurrent platform scans (1-4)
+	DiskCache        *PersistentCache `json:"-"` // verified compressed blobs; never trusted metadata
+	Cache            *LayerCache      // bounded per-scan verified layer metadata cache
+	Dependencies     bool             // opt-in static DT_NEEDED validation
+	ShellDelegation  bool             // opt-in literal shell delegation
+	RequirePlatforms string           // comma-separated native platforms
 }
 
 func DefaultOptions() Options {
 	return Options{Platform: "all", MaxCompressed: 512 << 20, MaxUncompressed: 2 << 30, MaxEntries: 250000, MaxImages: 32, Parallel: 1}
 }
 func (o Options) Validate() error {
-	if o.Platform != "all" && o.Platform != "linux/amd64" && o.Platform != "linux/arm64" {
-		return errors.New("platform must be all, linux/amd64, or linux/arm64")
+	if o.Platform != "all" && !supported(o.Platform) {
+		return errors.New("platform must be all or an explicitly supported Linux platform")
 	}
 	if o.ABI && !o.Dependencies {
 		return errors.New("ABI validation requires --dependencies")
@@ -129,13 +143,27 @@ func (o Options) Validate() error {
 	if o.AMD64Level < 0 || o.AMD64Level > 4 || o.AMD64Level != 0 && !o.ABI {
 		return errors.New("amd64-level requires ABI validation and must be 1-4")
 	}
+	if o.ARM64Target != "" {
+		if !o.ABI {
+			return errors.New("arm64-target requires ABI")
+		}
+		if _, e := parseArmTarget(o.ARM64Target); e != nil {
+			return e
+		}
+	}
+	if o.StrictBinding && !o.ABI {
+		return errors.New("strict-binding requires ABI")
+	}
+	if o.DiscoverPlugins && (!o.Dependencies || o.PluginLoader == "") {
+		return errors.New("discover-plugins requires dependencies and an explicit plugin-loader")
+	}
 	if o.Parallel < 1 || o.Parallel > 4 {
 		return errors.New("parallel must be 1-4")
 	}
 	if _, err := scopePaths(o.Plugins); err != nil {
 		return err
 	}
-	if (o.Plugins == "") != (o.PluginLoader == "") || o.Plugins != "" && (!o.Dependencies || !strings.HasPrefix(o.PluginLoader, "/") || strings.ContainsAny(o.PluginLoader, "\x00\r\n")) {
+	if (o.Plugins == "" && !o.DiscoverPlugins) != (o.PluginLoader == "") || (o.Plugins != "" || o.DiscoverPlugins) && (!o.Dependencies || !strings.HasPrefix(o.PluginLoader, "/") || strings.ContainsAny(o.PluginLoader, "\x00\r\n")) {
 		return errors.New("plugins require dependencies and an explicit absolute plugin-loader")
 	}
 	if o.ArchiveStrict && o.Scope == "" {
@@ -158,9 +186,15 @@ func (o Options) Validate() error {
 	}
 	return nil
 }
-func supported(p string) bool { return p == "linux/amd64" || p == "linux/arm64" }
+func supported(p string) bool {
+	switch p {
+	case "linux/amd64", "linux/arm64", "linux/riscv64", "linux/ppc64le", "linux/s390x":
+		return true
+	}
+	return false
+}
 func selected(p string, o Options) bool {
-	return supported(p) && (o.Platform == "all" || o.Platform == p)
+	return supported(p) && (o.Platform == p || o.Platform == "all" && (p == "linux/amd64" || p == "linux/arm64"))
 }
 
 func (o Options) required() ([]string, error) {
@@ -171,7 +205,7 @@ func (o Options) required() ([]string, error) {
 	var out []string
 	for _, p := range strings.Split(o.RequirePlatforms, ",") {
 		if !supported(p) || seen[p] || !selected(p, o) {
-			return nil, fmt.Errorf("require-platforms must list distinct selected linux/amd64 or linux/arm64 platforms")
+			return nil, fmt.Errorf("require-platforms must list distinct selected native Linux platforms")
 		}
 		seen[p] = true
 		out = append(out, p)

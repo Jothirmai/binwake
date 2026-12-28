@@ -34,7 +34,7 @@ python3 - "$tmp" <<'PY'
 import json,pathlib,sys,xml.etree.ElementTree as ET
 p=pathlib.Path(sys.argv[1]);r=json.loads((p/"report.json").read_text());digest=r["root_digest"]
 envelope=json.loads((p/"envelope.json").read_text())
-policy={"policy_hash":r["policy_hash"],"platforms":["linux/amd64"],"checks":["startup","dependencies","symbol-availability"],"attestations":{digest:envelope}}
+policy={"mode":"image","policy_hash":r["policy_hash"],"platforms":["linux/amd64"],"checks":["startup","dependencies","symbol-availability"],"attestations":{digest:envelope}}
 (p/"policy.json").write_text(json.dumps(policy))
 for name,image in (("allow","example.invalid/app@"+digest),("deny","example.invalid/app:latest")):
     review={"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":{"uid":name,"operation":"CREATE","resource":{"group":"","version":"v1","resource":"pods"},"object":{"kind":"Pod","spec":{"nodeSelector":{"kubernetes.io/arch":"amd64"},"containers":[{"image":image}]}}}}

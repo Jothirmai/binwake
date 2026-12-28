@@ -37,6 +37,7 @@ jobs:
           bash scripts/smoke-release.sh "$RUNNER_TEMP/release-smoke/binwake"
           bash scripts/smoke-contract.sh "$RUNNER_TEMP/release-smoke/binwake"
           BINWAKE_NATIVE_ORACLE=1 bash scripts/verify-native-elf.sh "$RUNNER_TEMP/release-smoke/binwake"
+          bash scripts/verify-cpu-targets.sh "$RUNNER_TEMP/release-smoke/binwake"
           python3 scripts/benchmark-contract.py --binwake "$RUNNER_TEMP/release-smoke/binwake" --repeat 2 --output "$RUNNER_TEMP/contract-benchmark.json"
   action-smoke:
     runs-on: ubuntu-latest
@@ -193,9 +194,29 @@ jobs:
         if: always()
         run: |
           if [[ -n "${registry_pid:-}" ]]; then kill "$registry_pid" 2>/dev/null || true; fi
+  production-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Build versioned native scanner
+        run: go build -mod=readonly -trimpath -ldflags '-X main.version=v0.0.0-ci' -o "$RUNNER_TEMP/binwake" ./cmd/binwake
+      - name: Native Docker differential runtime check
+        run: bash scripts/smoke-runtime.sh "$RUNNER_TEMP/binwake"
+      - name: Install pinned kind if not available
+        run: |
+          if ! command -v kind >/dev/null; then go install sigs.k8s.io/kind@v0.29.0; echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"; fi
+          command -v kubectl
+          command -v helm
+      - name: Actual Kubernetes API admission and Helm installation
+        run: bash scripts/smoke-cluster.sh "$RUNNER_TEMP/binwake"
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [test, action-smoke]
+    needs: [test, action-smoke, production-integration]
     runs-on: ubuntu-latest
     permissions:
       contents: write

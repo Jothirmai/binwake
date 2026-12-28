@@ -1,0 +1,195 @@
+# Production-readiness extension (development)
+
+The static scanner remains daemonless. Native runtime verification is a separate,
+explicit opt-in operation for **trusted, locally pulled** images. No static
+result guarantees arbitrary instructions, dynamic loading or application
+initialization. Development features are not in the current Marketplace release.
+
+## Exact deployment admission
+
+`binwake workload --deployment rendered.yaml` emits independent reports for
+every named regular, init and ephemeral container across rendered workloads.
+`check --deployment` selects one. Reports bind to the canonical complete
+PodSpec plus selected role and name, not raw YAML bytes or status/metadata.
+Use the actual API-defaulted Pod (server-side dry-run before enforcement)
+when preparing evidence. A mutation to command, arguments, image, environment,
+mounts, identity, sidecars or other spec fields changes the contract.
+Literal environment substitutions from earlier explicit env entries and
+`$$` escaping are modeled. Secret/ConfigMap references, arbitrary volumes,
+service-derived variables, direct node assignment, custom schedulers and
+unmodeled runtime policies remain inconclusive. Do not copy secret values into
+reports. Disable service-account token mounts when they are not needed for the
+verified fixture. A changed/defaulted spec requires fresh evidence; the gate
+does not silently accept a different deployment.
+
+Strict admission is the default. Legacy image-only admission requires
+`"mode":"image"`. Deployment mode keys local envelopes by `contract_hash`;
+verify each container's selected platform, protected policy hash, and
+`deployment-context,pod-spec-contract,launch-permissions` checks.
+For mixed architecture deployments configure `platform_policies` mapping
+platform to its expected semantic policy hash. A platform selector is required.
+Direct node assignment, custom scheduling and later assigned node names
+are not verified by this strict gate; do not broadly enable UPDATE enforcement
+until the cluster's scheduling and mutation lifecycle has been evaluated.
+
+## Evidence lifecycle
+
+`binwake attest --lifetime 24h` signs issue and expiry timestamps. The
+verification policy can require a max age, exact scanner versions and a
+trusted set of platforms/checks. `verify --max-age 24h --versions VERSION`
+enforces both. Untimed legacy envelopes are not accepted by freshness-enforcing
+policies. The operator-protected admission policy can contain:
+
+- `trusted_keys`: map from SHA-256 fingerprint of raw Ed25519 public key bytes
+  (prefixed `sha256:`) to base64 raw public key bytes. The optional `--key`
+  PEM is an additional trusted key.
+- `revoked_keys`: key fingerprints; `revoked_evidence`: SHA-256 of exact
+  signed envelope payload bytes. Remove expired/revoked local entries during
+  rotation. Keep private keys out of policy and reports.
+- `max_age_seconds` (deployment default 86400), `allowed_versions` and
+  `registry_repositories` (exact canonical allowlisted registry repository
+  names). Unknown or mismatched evidence denies.
+- `attestations`: optional locally provisioned envelopes; registry sources
+  can be used instead. The webhook reloads policy and public key files every
+  five seconds on access; invalid reloads make it unavailable (fail closed).
+
+```sh
+binwake publish --image "$IMAGE_AT_DIGEST" --attestation envelope.json --key public.pem
+binwake discover --image "$IMAGE_AT_DIGEST" > candidates.json
+```
+
+Publications are immutable OCI referrer artifacts under the same repository,
+not changes to the subject image. Discovery verifies artifact manifest and
+blob digests and returns **untrusted** candidates. Admission/verify must check
+the signature and expected policy, context, platform and freshness. The OCI
+referrers API and tag fallback are handled by the registry client; a local
+registry round-trip is tested. Registry credentials and repository allowlists
+must be operator-controlled.
+
+For keyless signing, use an independently verified, supported Cosign
+installation and a trusted OIDC signing identity. `predicate` exports a
+timestamped in-toto predicate; sign it using your existing OIDC workflow.
+Use the exact identity/issuer flags, not a broad identity regexp:
+
+```sh
+binwake predicate --report report.json > predicate.json
+cosign attest --yes --type https://github.com/Jothirmai/binwake/startup-contract/v1 --predicate predicate.json "$IMAGE_AT_DIGEST"
+binwake verify-cosign --image "$IMAGE_AT_DIGEST" --identity "$EXPECTED_IDENTITY" --issuer "$EXPECTED_ISSUER" --policy-hash "$EXPECTED_POLICY_HASH" --platforms linux/amd64 --checks startup,dependencies --max-age 24h
+```
+
+The verifier delegates signature/certificate/transparency verification to the
+operator-installed Cosign, then enforces the statement policy itself.
+The native webhook currently consumes its Ed25519 referrer format, not
+Cosign bundles directly. Keyless verification requires a live OIDC/registry
+integration test; the CLI parsing/statement policy can be tested offline.
+
+## Optional native runtime evidence
+
+```sh
+# Explicitly pull the trusted digest on a matching native runner first.
+docker pull --platform linux/amd64 "$IMAGE_AT_DIGEST"
+binwake check --abi --platform linux/amd64 --require-platforms linux/amd64 --format json "$IMAGE_AT_DIGEST" > static.json
+binwake runtime --trusted-image --image "$IMAGE_AT_DIGEST" --platform linux/amd64 --report static.json --mode exit --expect-exit 0 --timeout 30s > runtime.json
+```
+
+The Docker daemon must match the selected platform. The test requires matching
+single-platform, versioned, passing image-only static evidence and an immutable
+local image digest. No automatic pull, host mount, privileged execution or
+application log capture. The isolated container has no network, a read-only
+root filesystem, dropped capabilities, no-new-privileges and bounded process,
+memory and CPU resources. Run on a disposable dedicated runner; containers are
+not a perfect isolation boundary. Exit mode tests the default image process;
+health mode tests its declared Docker health check. A timeout, environment
+failure or OOM is inconclusive, not a successful boot. The optional augmented
+passing report has a separate runtime-policy hash and check name; it is not
+evidence of full Kubernetes runtime behavior or every application code path.
+
+## ABI and CPU
+
+`--strict-binding` additionally checks candidate symbol types and COPY storage
+sizes conservatively, returning inconclusive for ambiguity. `--discover-plugins`
+with `--plugin-loader` checks recognized Python site/dist-packages, Node
+`.node` and JVM/JNI shared objects in the layered filesystem. Explicit
+`--scope` and `--plugins` remain available. Arbitrary dynamic loading and
+process-specific interposition still need native runtime evidence.
+
+ABI mode reads bounded inline Go build settings (GOAMD64 and GOARM64) as
+declared compiler requirements. Use `--amd64-level 1..4` and
+`--arm64-target v8.0[,lse][,crypto]` (supported ranges v8.0-v8.9/v9.0-v9.5).
+The declared x86 GNU property check remains in force. No metadata declaration
+is an exhaustive instruction-stream analysis. Cross-compiled native Go
+controls exercise known incompatible and compatible CPU profiles.
+
+Explicit `--platform linux/riscv64`, `linux/ppc64le`, and `linux/s390x` support
+ELF header/startup chain architecture checks. Deep dependency/ABI mode for
+these extra platforms returns INCONCLUSIVE; native test runners for those
+architectures are not yet included. `all` retains its established AMD64/ARM64
+meaning to avoid unexpectedly scanning extra platforms.
+
+## Scale, usability and distribution
+
+`--cache-dir DIR --cache-bytes N` caches only complete verified compressed
+layer bytes under a private directory. Each cross-process hit is fully
+reparsed and revalidated against compressed digest/size and DiffID, so
+tampering fails closed. Capacity is bounded and saturation skips writes.
+No cached parser metadata is trusted. Cache paths can contain proprietary
+image bytes: do not share a cache with untrusted users or unrelated projects.
+Use the in-process cache for metadata reuse and `--parallel` for platform
+parallelism.
+
+`binwake batch --refs refs.txt --policy-file policy.json --jobs 4` accepts
+1-1000 distinct digest-pinned references and streams ordered JSON reports in
+bounded groups. A JSON policy file supports scanner settings; explicit CLI
+flags override it and the resulting semantic hash reflects the effective
+configuration. For example:
+
+```json
+{"platform":"linux/amd64","require_platforms":"linux/amd64","abi":true,"amd64_level":2,"strict_binding":true,"permissions":true}
+```
+
+Known findings carry remediation guidance without inventing source lines.
+The Action can use a reviewed precompiled release by supplying both
+`release-version` and an independently trusted `release-sha256` archive
+checksum. It verifies the hash before extracting the executable and checks
+the version. Omit both to retain the source-build workflow. The release
+builder creates Linux archives for AMD64, ARM64, RISC-V 64, PPC64LE and S390X;
+the latter three are cross-built, not native runtime-tested.
+
+## Installation and integration tests
+
+The Helm chart in `deploy/helm/binwake` installs the webhook Deployment,
+Service, opt-in namespace selector and fail-closed webhook. Provide a
+reviewed digest-pinned admission image built with
+`deploy/Dockerfile.admission` (verified binary plus trusted CA bundle),
+operator-created policy ConfigMap, TLS Secret, public-key Secret if used, and
+the matching base64 CA. The webhook uses non-root read-only containers and
+health endpoints. Label only trial namespaces after the API admission test.
+Use separate protected signing infrastructure and do not allow untrusted
+users to edit policy or evidence. The chart does not install certificates,
+private keys, registry credentials or grant cluster API permissions.
+
+`scripts/smoke-cluster.sh` creates a disposable kind cluster in its own
+kubeconfig, installs the Helm chart and tests actual API dry-run acceptance
+and rejection of a mutated Pod. `scripts/smoke-runtime.sh` builds and pushes
+only a locally generated trusted test executable to a loopback fixture
+registry and tests native Docker runtime outcomes. The production CI job
+runs these scripts; local environments without Docker/kind cannot execute
+them. The published release is untouched during branch tests.
+
+## Corpus validation
+
+`scripts/discover-corpus.py` samples current official Docker Hub public
+metadata and records distinct pinned digest references (metadata discovery,
+not scans). `scripts/benchmark-corpus.py` independently scans bounded inputs
+and records resolved immutable references, statuses, timing and finding
+codes. Public-image results without runtime ground truth are coverage
+measurements, not accuracy claims. For reproducible comparisons use pinned
+references and the existing controlled native/synthetic benchmarks.
+
+To require both native runtime and exact deployment evidence, configure
+`runtime_policy_hashes` (platform to the independently approved augmented
+runtime-policy hash), `runtime_mode` (exit or health) and optional
+`runtime_attestations` (key `linux/amd64@sha256:...` to signed augmented
+image-only report envelope). Registry-native referrers can supply the
+runtime evidence too. The webhook checks both contracts; native runtime
+evidence alone never authorizes a mutated Pod.
