@@ -1,0 +1,102 @@
+# Binwake
+
+**Catch native container startup incompatibilities before deployment.**
+
+Binwake is a read-only CI check for published container images. It compares each selected Linux AMD64/ARM64 manifest and image configuration against the actual configured startup executable and its recognized interpreter / ELF loader chain. It does not execute image code or require a Docker daemon.
+
+Unlike image format validation or a file-existence assertion, Binwake can distinguish an executable built for the wrong CPU from a compatible one. It is complementary to vulnerability scanners, Tare dependency checks, and native container smoke tests.
+
+## Install
+
+Download the Linux AMD64 or ARM64 release archive, verify the published SHA-256 checksum, and extract `binwake` somewhere on your PATH.
+
+Build locally with Go 1.25 or newer:
+
+```sh
+CGO_ENABLED=0 go build -trimpath -buildvcs=false -o binwake ./cmd/binwake
+./binwake version
+```
+
+## Usage
+
+```sh
+# Check all supported native platforms in a remote image index.
+binwake check registry.example.com/team/app:tag
+
+# Prefer immutable digests when gating a release.
+binwake check --platform linux/arm64 --format json \
+  registry.example.com/team/app@sha256:YOUR_DIGEST
+
+# Inspect an existing OCI image-layout directory, offline.
+binwake check --layout ./image-layout
+
+# Base images may not have a useful default startup command.
+binwake check --command /bin/sh registry.example.com/team/base:tag
+```
+
+Put options **before** the image reference. Use `binwake check --help` for all options. The override is a single literal executable, never shell code.
+
+Private registries use the standard Docker credential configuration, including credential helpers. Authenticate using your existing registry workflow (e.g. `docker login` or CI credential setup); Binwake does not need the daemon to be running. Credentials are not accepted on its command line. Inspect only images you're authorized to pull.
+
+### Real verified example
+
+```sh
+binwake check \
+  docker.io/calico/istio-ztunnel@sha256:5e5f9bef82e16e38833ddd37f92d14bcb232c7538e237cb87362380331294ea5
+```
+
+Expected result: exit 1, `ARCH_MISMATCH`, expected ARM64 but actual executable AMD64. This is a known Calico failure, not a newly discovered packaging defect. See [validation](docs/validation.md) for the corrected control and Bitnami example.
+
+### GitHub Actions
+
+After the first release has passed CI, use the published action. Pin it to a reviewed commit SHA for strongest supply-chain hygiene.
+
+```yaml
+- name: Validate the pushed image
+  uses: Jothirmai/binwake@v1.0.0
+  with:
+    image: registry.example.com/team/app@${{ steps.build.outputs.digest }}
+    platform: all
+```
+
+Run this after building and pushing a candidate image, **before** promoting its digest to deployment. The composite action builds Binwake from its checked-in source, does not run the target image, writes a JSON report, and fails the CI step on exits 1 or 2. Inputs are passed as quoted environment variables, not injected into shell source.
+
+The action exposes `report` (the JSON file path) and `exit-code`. If desired, use your normal artifact-upload step with `if: always()` to retain that report. For private registries, authenticate before the action. Linux runners are the supported v1 release environment.
+
+## Result contract
+
+| Status | Exit | Meaning |
+|---|---:|---|
+| PASS | 0 | Every selected, supported, inspected startup chain passed the implemented static checks. |
+| FAIL | 1 | At least one confirmed violation of the native startup contract was found. |
+| INCONCLUSIVE | 2 | Inspection was incomplete, unsupported or could not reliably resolve startup; also used for usage errors. |
+| SKIPPED | — | An explicitly identified non-runtime artifact or out-of-scope platform/variant. Does not establish compatibility. |
+
+An index with only skipped results is INCONCLUSIVE. A failure has exit-code priority over incomplete results, but both remain in the per-platform report.
+
+JSON schema version 1 includes root / child manifest digests, platform, startup path, per-chain executable format and architecture, originating layer digest, SHA-256 of executable candidates, findings, and inspected byte counts. It is machine-readable even when validation fails.
+
+## Scope and limitations
+
+- Native Linux AMD64 (baseline) and ARM64 (baseline / v8) only; unsupported CPU variants are reported as skipped. A 32-bit compatibility executable is inconclusive; this depends on the actual host kernel. Custom binfmt handlers/emulation are not modeled.
+- Inspects ENTRYPOINT, or CMD when ENTRYPOINT is empty. Handles absolute paths, image WorkingDir-relative paths and bare commands with an explicit image PATH. If bare PATH is absent, report INCONCLUSIVE rather than guessing runtime injection.
+- Supports standard ELF architecture / bounded program-header inspection, PT_INTERP loaders, script shebangs and simple `/usr/bin/env program` indirection. Complex env options / unusual header layouts are inconclusive.
+- Virtual OCI filesystem applies ordinary and opaque whiteouts, directories, relative / absolute symbolic links and hardlinks. It never extracts files to the host. Layer media types: gzip, zstd and uncompressed tar. Unrecognized or non-distributable media and external descriptor URLs are incomplete.
+- Checks image/manifest/layer SHA-256 and layer DiffID against the bytes received; no trust claim about the publisher or cryptographic signature.
+- Resource limits default to 512 MiB compressed, 2 GiB uncompressed and 250,000 tar entries per platform; 32 runnable image descriptors, bounded metadata work, and a three-minute timeout. Limits are configurable via CLI. Large or unsupported cases fail closed rather than silently passing.
+- **Not a runtime-health, security, or comprehensive shared-library scanner.** It does not execute shell bodies, discover arbitrary subsequent processes, resolve DT_NEEDED libraries, evaluate effective UID/GID, capabilities, mounts, entrypoint overrides you did not supply, or guarantee that the program starts successfully. Continue running native smoke tests and security scans.
+- Use with public or authorized private registries. It follows standard registry redirects for artifact retrieval; it never pushes, deletes or modifies registry artifacts. Run on a system with appropriate registry access.
+
+## Development and release
+
+```sh
+go mod verify
+go vet ./...
+go test -race -count=1 -cover ./...
+go test ./internal/binwake -run '^$' -fuzz FuzzInspectHeader -fuzztime 5s -parallel 2
+bash scripts/build-release.sh v1.0.0
+```
+
+CI tests on native Linux AMD64 and ARM64 runners, including packaged executable smoke tests, and exercises the composite Action against a loopback fixture registry. After all gates pass on main, CI publishes a new VERSION (only if it does not already have a release), with Linux AMD64 and ARM64 archives, SHA-256 checksums and third-party notices using Go 1.27.5. Builds with the same toolchain and source produce reproducible archives. The local test suite includes a read-only loopback registry with Basic authentication, virtual filesystem edge cases, supported compression, integrity failures and native startup-chain checks. The optional real-image verification script uses only public immutable image reads.
+
+License: Apache-2.0.
