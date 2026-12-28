@@ -160,6 +160,8 @@ func TestDynamicHeaderBounds(t *testing.T) {
 func FuzzInspectDynamic(f *testing.F) {
 	f.Add(dynamicELF(62, glibcLoader, false, []string{"liba.so"}, "$ORIGIN", ""))
 	f.Add([]byte{0x7f, 'E', 'L', 'F'})
+	f.Add(withVersion(dynamicELF(62, glibcLoader, false, []string{"liba.so"}, "/lib", ""), "liba.so", "LIB_2", false))
+	f.Add(withVersion(dynamicELF(62, "", true, nil, "", "liba.so"), "", "LIB_2", true))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		if len(b) > 1<<20 {
 			t.Skip()

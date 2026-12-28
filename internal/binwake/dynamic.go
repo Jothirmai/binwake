@@ -20,12 +20,24 @@ type dynamicInfo struct {
 	runpath, rpath, soname string
 	hasRunpath, hasRpath   bool
 	problem                string
+	requirements           []versionRequirement
+	versions               map[string]bool
+	defaultDirs            []string
 }
 
 func (d dynamicInfo) cost() int64 {
 	n := 256 + len(d.problem) + len(d.runpath) + len(d.rpath) + len(d.soname)
 	for _, name := range d.needed {
 		n += 32 + len(name)
+	}
+	for _, v := range d.requirements {
+		n += 64 + len(v.provider) + len(v.name)
+	}
+	for _, dir := range d.defaultDirs {
+		n += 32 + len(dir)
+	}
+	for v := range d.versions {
+		n += 64 + len(v)
 	}
 	return int64(n)
 }
@@ -40,6 +52,11 @@ func inspectDynamic(b []byte, size int64) dynamicInfo {
 	}
 	if d.object.problem != "" {
 		return bad(d.object.problem)
+	}
+	if d.object.arch == "amd64" || d.object.arch == "arm64" {
+		if b[7] != 0 && b[7] != 3 || b[8] != 0 || binary.LittleEndian.Uint32(b[48:52]) != 0 {
+			return bad("Non-baseline Linux ELF OS/ABI identification or machine flags")
+		}
 	}
 	if !d.object.dynamic {
 		return d
@@ -74,6 +91,7 @@ func inspectDynamic(b []byte, size int64) dynamicInfo {
 	var haveAddr, haveSize, terminated bool
 	var needed []uint64
 	var runpath, rpath, soname *uint64
+	versions := versionTags{seen: map[uint64]bool{}}
 	for off := dynOff; off < dynOff+dynSize; off += 16 {
 		tag, val := bo.Uint64(b[off:]), bo.Uint64(b[off+8:])
 		if tag == 0 {
@@ -114,6 +132,21 @@ func inspectDynamic(b []byte, size int64) dynamicInfo {
 			}
 			v := val
 			runpath = &v
+		case 0x6ffffffe, 0x6fffffff, 0x6ffffffc, 0x6ffffffd:
+			if versions.seen[tag] {
+				return bad("duplicate ELF version table tag")
+			}
+			versions.seen[tag] = true
+			switch tag {
+			case 0x6ffffffe:
+				versions.need = val
+			case 0x6fffffff:
+				versions.needNum = val
+			case 0x6ffffffc:
+				versions.def = val
+			case 0x6ffffffd:
+				versions.defNum = val
+			}
 		case 0x6ffffffb: // DT_FLAGS_1
 			if val&0x800 != 0 { // DF_1_NODEFLIB
 				return bad("DF_1_NODEFLIB is outside supported dependency search")
@@ -125,7 +158,7 @@ func inspectDynamic(b []byte, size int64) dynamicInfo {
 	if !terminated {
 		return bad("PT_DYNAMIC has no DT_NULL terminator")
 	}
-	if len(needed) == 0 && runpath == nil && rpath == nil && soname == nil {
+	if len(needed) == 0 && runpath == nil && rpath == nil && soname == nil && len(versions.seen) == 0 {
 		return d
 	}
 	if !haveAddr || !haveSize || strSize == 0 {
@@ -188,6 +221,10 @@ func inspectDynamic(b []byte, size int64) dynamicInfo {
 			*tag.dst = value
 		}
 	}
+	if err := readVersions(b, versions, get, &d); err != nil {
+		return bad(err.Error())
+	}
 	d.hasRunpath, d.hasRpath = runpath != nil, rpath != nil
+	d.defaultDirs = glibcDefaultDirs(b, d.object.arch, d.soname)
 	return d
 }

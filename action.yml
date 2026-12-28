@@ -16,6 +16,12 @@ inputs:
   dependencies:
     description: Inspect bounded ELF shared-library dependency chains (experimental).
     default: 'false'
+  shell-delegation:
+    description: Inspect bounded literal shell exec delegation.
+    default: 'false'
+  require-platforms:
+    description: Comma-separated required native platforms.
+    default: ''
   timeout:
     description: Overall Go duration, e.g. 3m
     default: 3m
@@ -53,6 +59,8 @@ runs:
         BINWAKE_PLATFORM: ${{ inputs.platform }}
         BINWAKE_COMMAND: ${{ inputs.command }}
         BINWAKE_DEPENDENCIES: ${{ inputs.dependencies }}
+        BINWAKE_SHELL_DELEGATION: ${{ inputs.shell-delegation }}
+        BINWAKE_REQUIRE_PLATFORMS: ${{ inputs.require-platforms }}
         BINWAKE_TIMEOUT: ${{ inputs.timeout }}
         BINWAKE_MAX_COMPRESSED: ${{ inputs.max-compressed }}
         BINWAKE_MAX_UNCOMPRESSED: ${{ inputs.max-uncompressed }}
@@ -72,6 +80,12 @@ runs:
           false) ;;
           *) echo "dependencies must be true or false" >&2; exit 2 ;;
         esac
+        case "$BINWAKE_SHELL_DELEGATION" in
+          true) args+=(--shell-delegation) ;;
+          false) ;;
+          *) echo "shell-delegation must be true or false" >&2; exit 2 ;;
+        esac
+        if [[ -n "$BINWAKE_REQUIRE_PLATFORMS" ]]; then args+=(--require-platforms "$BINWAKE_REQUIRE_PLATFORMS"); fi
         if [[ -n "$BINWAKE_COMMAND" ]]; then args+=(--command "$BINWAKE_COMMAND"); fi
         if [[ -n "${BINWAKE_MAX_COMPRESSED:-}" ]]; then args+=(--max-compressed "$BINWAKE_MAX_COMPRESSED"); fi
         if [[ -n "${BINWAKE_MAX_UNCOMPRESSED:-}" ]]; then args+=(--max-uncompressed "$BINWAKE_MAX_UNCOMPRESSED"); fi

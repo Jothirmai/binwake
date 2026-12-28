@@ -9,13 +9,18 @@ import (
 )
 
 type node struct {
-	kind  byte
-	mode  int64
-	link  string
-	layer string
-	sha   string
-	exe   executable
-	dyn   *dynamicInfo
+	secureExec    bool
+	kind          byte
+	mode          int64
+	link          string
+	layer         string
+	sha           string
+	exe           executable
+	dyn           *dynamicInfo
+	cache         *loaderCache
+	muslPath      string
+	muslPathKnown bool
+	shell         *shellPlan
 }
 type layerEntry struct {
 	name             string
@@ -23,10 +28,12 @@ type layerEntry struct {
 	whiteout, opaque bool
 }
 type filesystem struct {
-	nodes        map[string]*node
-	max          int
-	workLeft     int64
-	dependencies bool
+	nodes           map[string]*node
+	max             int
+	workLeft        int64
+	dependencies    bool
+	shellDelegation bool
+	shellEnvUnsafe  bool
 }
 
 func newFS(max int) *filesystem {

@@ -34,7 +34,7 @@ func checkDigest(want v1.Hash, data []byte) error {
 	return nil
 }
 
-func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.Hash, maxRaw int64, maxEntries int, metadataLeft *int64) (entries []layerEntry, rawBytes int64, err error) {
+func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.Hash, maxRaw int64, maxEntries int, metadataLeft *int64, dependencies, shellDelegation bool) (entries []layerEntry, rawBytes int64, err error) {
 	if desc.Size < 0 || desc.Digest.Algorithm != "sha256" || diff.Algorithm != "sha256" {
 		return nil, 0, fmt.Errorf("unsupported layer descriptor or digest")
 	}
@@ -112,6 +112,11 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 			continue
 		}
 		n := &node{kind: h.Typeflag, mode: h.Mode, link: h.Linkname, layer: desc.Digest.String()}
+		for key := range h.PAXRecords {
+			if key == "SCHILY.xattr.security.capability" || key == "LIBARCHIVE.xattr.security.capability" {
+				n.secureExec = true
+			}
+		}
 		switch h.Typeflag {
 		case tar.TypeReg, tar.TypeRegA:
 			n.kind = tar.TypeReg
@@ -127,9 +132,35 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 				return nil, 0, e
 			}
 			n.exe = inspectHeader(head, h.Size)
-			if metadataLeft != nil && n.exe.format == "ELF" {
+			if shellDelegation && shellInterpreter(n.exe) {
+				plan := inspectShell(n.exe, head, h.Size)
+				*metadataLeft -= int64(128 + len(plan.target) + len(plan.problem))
+				n.shell = &plan
+			}
+			if dependencies && cacheCandidate(head) {
+				end := min(h.Size, maxCacheSize)
+				if end > int64(len(head)) {
+					extra := make([]byte, int(end)-len(head))
+					if _, e = io.ReadFull(tr, extra); e != nil {
+						return nil, 0, e
+					}
+					head = append(head, extra...)
+				}
+				cache := inspectCache(head, h.Size)
+				*metadataLeft -= cache.cost
+				n.cache = &cache
+			}
+			if dependencies && (path.Base(name) == "ld-musl-x86_64.path" || path.Base(name) == "ld-musl-aarch64.path") && h.Size <= 4096 {
+				n.muslPath = string(head)
+				n.muslPathKnown = true
+				*metadataLeft -= int64(len(head)) + 64
+			}
+			if metadataLeft != nil && *metadataLeft < 0 {
+				return nil, 0, fmt.Errorf("loader metadata budget exceeded")
+			}
+			if dependencies && n.exe.format == "ELF" {
 				object := elfObjectHeader(head, h.Size, false)
-				if object.dynamic && object.problem == "" && h.Size > int64(len(head)) {
+				if (object.dynamic || object.uncertain) && h.Size > int64(len(head)) {
 					// Keep only one bounded ELF prefix in memory at a time.
 					end := min(h.Size, dynamicPrefixLimit)
 					extra := make([]byte, int(end)-len(head))
@@ -138,6 +169,7 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 					}
 					head = append(head, extra...)
 				}
+				n.exe = inspectHeader(head, h.Size)
 				info := inspectDynamic(head, h.Size)
 				*metadataLeft -= info.cost()
 				if *metadataLeft < 0 {
@@ -202,9 +234,10 @@ func loadFS(ctx context.Context, img v1.Image, m *v1.Manifest, cfg *v1.ConfigFil
 	}
 	fs := newFS(o.MaxEntries)
 	fs.dependencies = o.Dependencies
+	fs.shellDelegation = o.ShellDelegation
 	var metadataBudget int64 = 64 << 20
 	var metadataLeft *int64
-	if o.Dependencies {
+	if o.Dependencies || o.ShellDelegation {
 		metadataLeft = &metadataBudget
 	}
 	count := 0
@@ -219,7 +252,7 @@ func loadFS(ctx context.Context, img v1.Image, m *v1.Manifest, cfg *v1.ConfigFil
 		if err != nil {
 			return nil, err
 		}
-		entries, n, err := readLayer(ctx, l, d, cfg.RootFS.DiffIDs[i], o.MaxUncompressed-r.UncompressedBytes, o.MaxEntries-count, metadataLeft)
+		entries, n, err := readLayer(ctx, l, d, cfg.RootFS.DiffIDs[i], o.MaxUncompressed-r.UncompressedBytes, o.MaxEntries-count, metadataLeft, o.Dependencies, o.ShellDelegation)
 		if err != nil {
 			return nil, fmt.Errorf("layer %s: %w", d.Digest, err)
 		}

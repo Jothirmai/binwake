@@ -36,7 +36,11 @@ func textReport(w io.Writer, r binwake.Report) {
 			fmt.Fprintf(w, "    startup: %s\n", safe(x.Startup))
 		}
 		for _, step := range x.Chain {
-			fmt.Fprintf(w, "    %s: %s (%s %s)\n", safe(step.Role), safe(step.Path), safe(step.Format), safe(step.Architecture))
+			fmt.Fprintf(w, "    %s: %s (%s %s)", safe(step.Role), safe(step.Path), safe(step.Format), safe(step.Architecture))
+			if step.RequiredBy != "" {
+				fmt.Fprintf(w, " required by %s (%s)", safe(step.RequiredBy), safe(step.Needed))
+			}
+			fmt.Fprintln(w)
 		}
 		for _, f := range x.Findings {
 			fmt.Fprintf(w, "    %s: %s", safe(f.Code), safe(f.Message))
@@ -64,6 +68,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.SetOutput(stderr)
 	o := binwake.DefaultOptions()
 	flags.StringVar(&o.Platform, "platform", "all", "all, linux/amd64, or linux/arm64")
+	flags.StringVar(&o.RequirePlatforms, "require-platforms", "", "comma-separated required selected native platforms")
+	flags.BoolVar(&o.ShellDelegation, "shell-delegation", false, "inspect bounded literal shell exec delegation")
 	flags.BoolVar(&o.Dependencies, "dependencies", false, "also inspect bounded ELF shared-library dependency chains")
 	flags.StringVar(&o.Command, "command", "", "literal executable override (no shell expansion)")
 	f := flags.String("format", "text", "text or json")

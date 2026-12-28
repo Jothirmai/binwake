@@ -1,0 +1,127 @@
+{
+  "schema_version": 1,
+  "image": "docker.io/calico/istio-ztunnel@sha256:067c56226281b6324e2ab8a1716bce3b1d04ee9949704244e6a2a55a53b3f862",
+  "root_digest": "sha256:067c56226281b6324e2ab8a1716bce3b1d04ee9949704244e6a2a55a53b3f862",
+  "status": "PASS",
+  "results": [
+    {
+      "platform": "linux/arm64",
+      "digest": "sha256:067c56226281b6324e2ab8a1716bce3b1d04ee9949704244e6a2a55a53b3f862",
+      "status": "PASS",
+      "startup": "/usr/bin/ztunnel",
+      "findings": [
+        {
+          "code": "STARTUP_DEPENDENCIES_MATCH",
+          "message": "Startup chain and supported ELF DT_NEEDED dependencies passed static inspection; GNU version definitions are checked where supported; symbol binding and runtime behavior are not verified."
+        }
+      ],
+      "chain": [
+        {
+          "role": "startup",
+          "path": "/usr/bin/ztunnel",
+          "format": "ELF",
+          "architecture": "arm64",
+          "layer": "sha256:89fbebaa6f4c820419e7e8485e24d291dcbfa21d89e19ca2745e586e19a13c3e",
+          "sha256": "sha256:8544602f6356feab045199c94a62be33dbc7bc76c088689c6072b059327728fb"
+        },
+        {
+          "role": "ELF loader",
+          "path": "/lib/ld-linux-aarch64.so.1",
+          "format": "ELF",
+          "architecture": "arm64",
+          "layer": "sha256:4a390d9ef62c4eacd77f5720abf9c5f92a2e47f05da4da6b01ca1a2acbd5a106",
+          "sha256": "sha256:65ef64eb6964e4103e07179ff02acb53149842c57b3934d0243b36ae463eaeea"
+        },
+        {
+          "role": "shared library",
+          "path": "/lib64/libgcc_s.so.1",
+          "format": "ELF",
+          "architecture": "arm64",
+          "layer": "sha256:4a390d9ef62c4eacd77f5720abf9c5f92a2e47f05da4da6b01ca1a2acbd5a106",
+          "sha256": "sha256:15e30d16904966e4301e3670e47a6f4ad84de3d9687260a6a3d5964f9f619c40",
+          "required_by": "/usr/bin/ztunnel",
+          "needed": "libgcc_s.so.1",
+          "process": "/usr/bin/ztunnel"
+        },
+        {
+          "role": "shared library",
+          "path": "/lib64/libm.so.6",
+          "format": "ELF",
+          "architecture": "arm64",
+          "layer": "sha256:4a390d9ef62c4eacd77f5720abf9c5f92a2e47f05da4da6b01ca1a2acbd5a106",
+          "sha256": "sha256:c6a65b0728b052d5452bb1788a64aef976cea0ab794ccc9697c838d313389dc8",
+          "required_by": "/usr/bin/ztunnel",
+          "needed": "libm.so.6",
+          "process": "/usr/bin/ztunnel"
+        },
+        {
+          "role": "shared library",
+          "path": "/lib64/libc.so.6",
+          "format": "ELF",
+          "architecture": "arm64",
+          "layer": "sha256:4a390d9ef62c4eacd77f5720abf9c5f92a2e47f05da4da6b01ca1a2acbd5a106",
+          "sha256": "sha256:38c944fd24870f9c928184c218d2c62b09d84683baf41ca83a0876a0e80c7399",
+          "required_by": "/usr/bin/ztunnel",
+          "needed": "libc.so.6",
+          "process": "/usr/bin/ztunnel"
+        },
+        {
+          "role": "shared library",
+          "path": "/lib64/libc.so.6",
+          "format": "ELF",
+          "architecture": "arm64",
+          "layer": "sha256:4a390d9ef62c4eacd77f5720abf9c5f92a2e47f05da4da6b01ca1a2acbd5a106",
+          "sha256": "sha256:38c944fd24870f9c928184c218d2c62b09d84683baf41ca83a0876a0e80c7399",
+          "required_by": "/lib64/libgcc_s.so.1",
+          "needed": "libc.so.6",
+          "process": "/usr/bin/ztunnel"
+        },
+        {
+          "role": "shared library",
+          "path": "/lib64/libc.so.6",
+          "format": "ELF",
+          "architecture": "arm64",
+          "layer": "sha256:4a390d9ef62c4eacd77f5720abf9c5f92a2e47f05da4da6b01ca1a2acbd5a106",
+          "sha256": "sha256:38c944fd24870f9c928184c218d2c62b09d84683baf41ca83a0876a0e80c7399",
+          "required_by": "/lib64/libm.so.6",
+          "needed": "libc.so.6",
+          "process": "/usr/bin/ztunnel"
+        },
+        {
+          "role": "shared library",
+          "path": "/lib/ld-linux-aarch64.so.1",
+          "format": "ELF",
+          "architecture": "arm64",
+          "layer": "sha256:4a390d9ef62c4eacd77f5720abf9c5f92a2e47f05da4da6b01ca1a2acbd5a106",
+          "sha256": "sha256:65ef64eb6964e4103e07179ff02acb53149842c57b3934d0243b36ae463eaeea",
+          "required_by": "/lib64/libm.so.6",
+          "needed": "ld-linux-aarch64.so.1",
+          "process": "/usr/bin/ztunnel"
+        },
+        {
+          "role": "shared library",
+          "path": "/lib/ld-linux-aarch64.so.1",
+          "format": "ELF",
+          "architecture": "arm64",
+          "layer": "sha256:4a390d9ef62c4eacd77f5720abf9c5f92a2e47f05da4da6b01ca1a2acbd5a106",
+          "sha256": "sha256:65ef64eb6964e4103e07179ff02acb53149842c57b3934d0243b36ae463eaeea",
+          "required_by": "/lib64/libc.so.6",
+          "needed": "ld-linux-aarch64.so.1",
+          "process": "/usr/bin/ztunnel"
+        }
+      ],
+      "compressed_bytes": 9205684,
+      "uncompressed_bytes": 22045184
+    }
+  ],
+  "required_platforms": [
+    "linux/arm64"
+  ],
+  "checks": [
+    "startup",
+    "dependencies",
+    "gnu-versions",
+    "shell-delegation",
+    "required-platforms"
+  ]
+}

@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "image": "docker.io/bitnami/minideb@sha256:b7079b39e68eec9d784ac6eddcc1dbde7fd7f2084db7bb46a109ae3e5a623036",
+  "root_digest": "sha256:b7079b39e68eec9d784ac6eddcc1dbde7fd7f2084db7bb46a109ae3e5a623036",
+  "status": "PASS",
+  "results": [
+    {
+      "platform": "linux/amd64",
+      "digest": "sha256:b7079b39e68eec9d784ac6eddcc1dbde7fd7f2084db7bb46a109ae3e5a623036",
+      "status": "PASS",
+      "startup": "/bin/bash",
+      "findings": [
+        {
+          "code": "STARTUP_DEPENDENCIES_MATCH",
+          "message": "Startup chain and supported ELF DT_NEEDED dependencies passed static inspection; GNU version definitions are checked where supported; symbol binding and runtime behavior are not verified."
+        }
+      ],
+      "chain": [
+        {
+          "role": "startup",
+          "path": "/usr/bin/bash",
+          "format": "ELF",
+          "architecture": "amd64",
+          "layer": "sha256:b73d18fda6d92118aaf529b1da21b27fa8ac050852cef39d60bda0613a890e4c",
+          "sha256": "sha256:223fe8564b60636bc738b6178d3ba9a50ef7d791266b0efae6363bb716e4c47f"
+        },
+        {
+          "role": "ELF loader",
+          "path": "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+          "format": "ELF",
+          "architecture": "amd64",
+          "layer": "sha256:b73d18fda6d92118aaf529b1da21b27fa8ac050852cef39d60bda0613a890e4c",
+          "sha256": "sha256:b2df024c2ba0a5885e975534a53531a4af5294a1427deb5518ceea2280e8fdd5"
+        },
+        {
+          "role": "shared library",
+          "path": "/usr/lib/x86_64-linux-gnu/libtinfo.so.6.5",
+          "format": "ELF",
+          "architecture": "amd64",
+          "layer": "sha256:b73d18fda6d92118aaf529b1da21b27fa8ac050852cef39d60bda0613a890e4c",
+          "sha256": "sha256:4013e7651ac68f547d8333517def25b2366c97eec7de7f06e105dbf3444ffebf",
+          "required_by": "/usr/bin/bash",
+          "needed": "libtinfo.so.6",
+          "process": "/usr/bin/bash"
+        },
+        {
+          "role": "shared library",
+          "path": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+          "format": "ELF",
+          "architecture": "amd64",
+          "layer": "sha256:b73d18fda6d92118aaf529b1da21b27fa8ac050852cef39d60bda0613a890e4c",
+          "sha256": "sha256:c66a84daaeb6dc9e981282f22685037ba36914860f749c45dff6ab4273f4ffde",
+          "required_by": "/usr/bin/bash",
+          "needed": "libc.so.6",
+          "process": "/usr/bin/bash"
+        },
+        {
+          "role": "shared library",
+          "path": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+          "format": "ELF",
+          "architecture": "amd64",
+          "layer": "sha256:b73d18fda6d92118aaf529b1da21b27fa8ac050852cef39d60bda0613a890e4c",
+          "sha256": "sha256:c66a84daaeb6dc9e981282f22685037ba36914860f749c45dff6ab4273f4ffde",
+          "required_by": "/usr/lib/x86_64-linux-gnu/libtinfo.so.6.5",
+          "needed": "libc.so.6",
+          "process": "/usr/bin/bash"
+        },
+        {
+          "role": "shared library",
+          "path": "/usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2",
+          "format": "ELF",
+          "architecture": "amd64",
+          "layer": "sha256:b73d18fda6d92118aaf529b1da21b27fa8ac050852cef39d60bda0613a890e4c",
+          "sha256": "sha256:b2df024c2ba0a5885e975534a53531a4af5294a1427deb5518ceea2280e8fdd5",
+          "required_by": "/usr/lib/x86_64-linux-gnu/libc.so.6",
+          "needed": "ld-linux-x86-64.so.2",
+          "process": "/usr/bin/bash"
+        }
+      ],
+      "compressed_bytes": 133304320,
+      "uncompressed_bytes": 133304320
+    }
+  ],
+  "required_platforms": [
+    "linux/amd64"
+  ],
+  "checks": [
+    "startup",
+    "dependencies",
+    "gnu-versions",
+    "shell-delegation",
+    "required-platforms"
+  ]
+}

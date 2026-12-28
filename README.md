@@ -111,42 +111,87 @@ The `all` platform setting inspects supported platforms that actually exist; it 
  
 The action exposes `report` (the JSON file path) and `exit-code`. If desired, use your normal artifact-upload step with `if: always()` to retain that report. For private registries, authenticate before the action. Linux runners are the supported v1 release environment.
 
-## Experimental dependency validation (v2 development)
+## Binwake v2 development: dependency, ABI and startup policy
 
-On this development branch, opt in to ELF shared-library dependency validation:
+The original v1 startup check remains the default during development. Opt into
+the broader static checks on this branch:
 
 ```sh
-binwake check --dependencies --platform linux/arm64 --format json IMAGE
+binwake check --dependencies --shell-delegation \
+  --require-platforms linux/amd64,linux/arm64 --format json IMAGE
 binwake check --dependencies --layout ./image-layout
 ```
 
-From a workflow using this branch's reviewed commit, set the Action input
-`dependencies: 'true'`. Existing v1 invocations retain their original behavior.
-This is a development feature, not part of the published v1.0.1 release.
+In GitHub Actions, pin a reviewed v2 commit and set the inputs:
 
-The scanner reads ELF64 `PT_DYNAMIC` and its file-backed string table directly,
-including stripped objects, and follows supported `DT_NEEDED` paths recursively
-in the final OCI filesystem. It records each resolved object's architecture,
-digest, originating layer, `required_by` path and `needed` name in the existing
-JSON chain. Shared objects need not have an executable entry point or execute bits.
-Missing explicit library paths and incompatible explicitly named ELF objects
-are confirmed failures. Fully inspected dependency graphs report
-`STARTUP_DEPENDENCIES_MATCH`.
+```yaml
+- uses: Jothirmai/binwake@REVIEWED_COMMIT_SHA
+  with:
+    image: registry.example.com/team/app@sha256:YOUR_DIGEST
+    dependencies: 'true'
+    shell-delegation: 'true'
+    require-platforms: linux/amd64,linux/arm64
+```
 
-The experimental resolver assumes standard native glibc or musl loader names.
-It models explicit paths, image-configured `LD_LIBRARY_PATH`, glibc
-`DT_RUNPATH` with bounded `$ORIGIN` expansion, and default musl search directories.
-It is deliberately conservative: glibc cache and distro-specific default paths,
-inherited RPATH, custom musl search configuration, hardware-capability directories,
-preloading/auditing and unsupported metadata can produce INCONCLUSIVE.
-It does not verify symbol/ABI versions, arbitrary runtime `dlopen`, effective
-credentials, runtime environment overrides or shell bodies. Keep native smoke tests.
+These additions are not part of the published v1.0.1 release.
 
-Per-file ELF prefix inspection is bounded to 16 MiB; each dynamic table is
-limited to 4,096 entries, each object to 256 needed names and 64 KiB of
-retained string contents, each image to a 64 MiB metadata budget and each
-startup graph to 4,096 edges. Image byte/entry/timeout limits still apply.
-No container code runs, and no image file is extracted to the host.
+### Dependency and ABI checks
+
+Binwake reads ELF64 `PT_DYNAMIC` records and file-backed string/version tables
+without section headers, recursively resolves supported `DT_NEEDED` names
+against the merged OCI filesystem, and checks GNU version requirements against
+the identified provider's version definitions. Shared libraries may have zero
+entry points and need not have execute bits. The report includes the requesting
+object, needed name, resolved path, architecture, layer, checksum and process
+root; reused dependencies and cycles retain their graph edges.
+
+Supported search behavior includes explicit paths, image `LD_LIBRARY_PATH`,
+glibc RPATH inheritance and per-object RUNPATH, modern/compatibility glibc
+1.1 cache tables, known standard glibc default-directory profiles recognized
+from the loader's read-only data, and musl default/custom path files with
+inherited RPATH/RUNPATH. The default-directory profile is a bounded recognition
+of standard loader data, not proof that arbitrary loader code implements those
+semantics. Native machine class, ELF byte order, OS/ABI identification and
+reserved native machine flags are checked within this scope.
+
+Examples of confirmed failures are missing explicit library paths, a wrong
+architecture explicit shared object and absent non-weak GNU version definitions
+on a versioned glibc provider. Unsupported cache formats, hardware-capability
+selection (including legacy paths), ambiguous symlink origins, custom loader
+layouts, unversioned providers, unsupported dynamic tokens, secure execution
+and preloading/auditing are INCONCLUSIVE where they prevent a reliable check.
+No claim is made about runtime symbol relocation, arbitrary `dlopen`,
+CPU-specific instruction execution, or runtime environment overrides.
+
+### Shell delegation and platform policy
+
+With `--shell-delegation`, a recognized shell shebang or literal `sh -c`
+startup command can delegate to a fixed executable. The bounded grammar accepts
+one unconditional `exec` command, optional `set -e` / `set -eu`, whole-line
+comments, simple literal arguments and optional final `"$@"` forwarding.
+It never expands variables, executes statements, follows shell conditionals or
+evaluates arbitrary scripts. Unsupported shell bodies are INCONCLUSIVE. A shell
+invoked with a script argument rather than a shebang is outside this grammar.
+
+With `--require-platforms`, an explicitly required selected native platform
+must be inspected. A confirmed absent platform fails with
+`REQUIRED_PLATFORM_MISSING`; incomplete index inspection is inconclusive.
+The existing JSON schema is additive: `checks`, `required_platforms`,
+`required_by`, `needed`, and `process` describe enabled checks and graph edges.
+
+### Resource bounds and evidence
+
+Per ELF, the retained prefix is bounded to 16 MiB, dynamic entries to 4,096,
+needed names to 256, GNU version auxiliary records to 2,048, and string contents
+to 64 KiB. Glibc cache input is capped at 8 MiB and 65,536 entries; decoded cache
+metadata is capped at 16 MiB. Each image has a 64 MiB metadata budget, and each
+startup graph is bounded to 4,096 dependency edges and 8,192 version requirements.
+Shell bodies are limited to the 64 KiB header prefix. Original image byte,
+entry, time, and metadata-work limits remain in force. No target code runs.
+
+See [v2 validation evidence](docs/v2-validation.md) and [development scope](docs/v2-roadmap.md).
+Keep native smoke tests and security scans: successful static checks are not a
+guarantee that a container starts or behaves correctly.
 
 ## Result contract
 
@@ -169,7 +214,7 @@ JSON schema version 1 includes root / child manifest digests, platform, startup 
 - Virtual OCI filesystem applies ordinary and opaque whiteouts, directories, relative / absolute symbolic links and hardlinks. It never extracts files to the host. Layer media types: gzip, zstd and uncompressed tar. Unrecognized or non-distributable media and external descriptor URLs are incomplete.
 - Checks image/manifest/layer SHA-256 and layer DiffID against the bytes received; no trust claim about the publisher or cryptographic signature.
 - Resource limits default to 512 MiB compressed, 2 GiB uncompressed and 250,000 tar entries per platform; 32 runnable image descriptors, bounded metadata work, and a three-minute timeout. Limits are configurable via CLI. Large or unsupported cases fail closed rather than silently passing.
-- **Not a runtime-health, security, or comprehensive shared-library scanner.** It does not execute shell bodies, discover arbitrary subsequent processes, resolve DT_NEEDED libraries in the default v1 mode (see experimental mode above), evaluate effective UID/GID, capabilities, mounts, entrypoint overrides you did not supply, or guarantee that the program starts successfully. Continue running native smoke tests and security scans.
+- **Not a runtime-health, security, or comprehensive shared-library scanner.** It does not execute shell bodies, discover arbitrary subsequent processes, resolve DT_NEEDED libraries in the default v1 mode (see v2 mode above), evaluate effective UID/GID, capabilities, mounts, entrypoint overrides you did not supply, or guarantee that the program starts successfully. Continue running native smoke tests and security scans.
 - Use with public or authorized private registries. It follows standard registry redirects for artifact retrieval; it never pushes, deletes or modifies registry artifacts. Run on a system with appropriate registry access.
 
 ## Development and release

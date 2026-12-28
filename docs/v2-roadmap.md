@@ -3,26 +3,36 @@
 **Goal:** extend native startup compatibility validation without executing image
 code, adding a daemon, or implying full runtime readiness.
 
-## Phase 1 — ELF dependencies (experimental)
+| Phase | Implemented scope |
+| --- | --- |
+| 1 — ELF dependencies | Bounded program-header-driven dynamic metadata, transitive dependency resolution and evidence. |
+| 2 — Loader behavior | Modern/compat glibc cache, standard default-directory profiles, inherited RPATH/RUNPATH, and musl custom path configuration. |
+| 3 — ABI and symbol versions | Native ELF class, byte order and OS/ABI checks; GNU version-definition verification on glibc providers. |
+| 4 — Shell delegation | Opt-in, bounded literal unconditional exec grammar; never executes arbitrary scripts. |
+| 5 — Policy and graph | Required native platform list, additive process-aware dependency edges, CLI and Action inputs. |
+| 6 — Evidence | Regression fixtures, fuzzing, native compiled ELF controls, CLI and Action smoke tests, four pinned public images, and local benchmark. |
 
-- Parse bounded program-header-driven dynamic metadata without section tables.
-- Resolve explicit dependency paths and supported search paths in the merged OCI filesystem.
-- Traverse transitive dependencies and record requesting object, library name,
-  resolved path, architecture, originating layer and checksum.
-- Distinguish confirmed incompatibilities from incomplete search or metadata.
-- Keep v1 behavior as the default while collecting regression evidence.
+## Deliberately bounded or unresolved behavior
 
-## Next phases
+- Glibc hardware-capability selection, unsupported legacy-only cache formats,
+  custom compiled directory profiles, loader command-line overrides, preloading,
+  capabilities and secure execution can make a result inconclusive.
+- Version-definition checks do not prove individual symbol binding, relocation
+  or CPU instruction compatibility; musl version semantics are not assumed.
+- Shell statements beyond the literal grammar remain inconclusive.
+- No runtime health, mounts, permissions under a particular UID/GID, security,
+  trust or publisher attestation guarantee is provided.
 
-1. Implement verified glibc cache parsing and loader-specific search semantics,
-   including RUNPATH/RPATH inheritance, musl configuration and hardware-capability paths.
-2. Check required/provided ELF symbol versions and architecture-specific ABI constraints.
-3. Model bounded, literal shell startup delegation without evaluating script bodies.
-4. Add required-platform policy and machine-readable startup graph reporting;
-   preserve backwards compatibility or document a schema migration.
-5. Validate against synthetic positive/negative controls and real immutable images
-   on both native architectures; measure latency, memory and false positives.
-6. Promote v2 only after CI, evidence review and documentation are complete.
+Reference implementations for the loader formats and search semantics:
+[glibc cache declarations](https://github.com/bminor/glibc/blob/master/sysdeps/generic/dl-cache.h),
+[glibc cache lookup](https://github.com/bminor/glibc/blob/master/elf/dl-cache.c),
+[glibc search rules](https://github.com/bminor/glibc/blob/master/elf/dl-load.c),
+and [musl dynamic linker](https://git.musl-libc.org/cgit/musl/tree/ldso/dynlink.c).
 
-Runtime behavior remains outside the static compatibility contract. Never convert
-an unsupported or resource-limited inspection into a compatibility PASS.
+## Release gate
+
+Review the draft branch and the [v2 evidence](v2-validation.md). The existing
+`VERSION`, main branch and v1 release remain unchanged until the new behavior
+has passed native AMD64 and ARM64 CI and the release has been reviewed. Keep
+new checks opt-in while collecting broader real-world adoption evidence.
+Unsupported or resource-limited inspection must never become a silent PASS.

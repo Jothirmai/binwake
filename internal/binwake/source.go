@@ -34,29 +34,43 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 	}
 	r := Report{SchemaVersion: 1, Image: label, Results: []Result{}}
 	s := scanner{ctx: ctx, o: o, report: &r}
-	if err := o.Validate(); err != nil {
-		s.add(result("", "", Unknown, "OPTIONS", err.Error()))
+	if o.Dependencies || o.ShellDelegation || o.RequirePlatforms != "" {
+		r.Checks = []string{"startup"}
+		if o.Dependencies {
+			r.Checks = append(r.Checks, "dependencies", "gnu-versions")
+		}
+		if o.ShellDelegation {
+			r.Checks = append(r.Checks, "shell-delegation")
+		}
+		if o.RequirePlatforms != "" {
+			r.Checks = append(r.Checks, "required-platforms")
+		}
+	}
+	finish := func() Report {
+		required, _ := o.required()
+		r.applyRequired(required)
 		r.finish()
 		return r
+	}
+	if err := o.Validate(); err != nil {
+		s.add(result("", "", Unknown, "OPTIONS", err.Error()))
+		return finish()
 	}
 	if layoutDir != "" {
 		p, err := layout.FromPath(filepath.Clean(layoutDir))
 		if err != nil {
 			s.error("", "", err)
-			r.finish()
-			return r
+			return finish()
 		}
 		idx, err := p.ImageIndex()
 		if err != nil {
 			s.error("", "", err)
-			r.finish()
-			return r
+			return finish()
 		}
 		dg, err := idx.Digest()
 		if err != nil {
 			s.error("", "", err)
-			r.finish()
-			return r
+			return finish()
 		}
 		r.RootDigest = dg.String()
 		s.index(idx, dg, -1, 0)
@@ -64,25 +78,21 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 		parsed, err := name.ParseReference(ref)
 		if err != nil {
 			s.error("", "", err)
-			r.finish()
-			return r
+			return finish()
 		}
 		d, err := remote.Get(parsed, remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain))
 		if err != nil {
 			s.error("", "", err)
-			r.finish()
-			return r
+			return finish()
 		}
 		if err = checkDigest(d.Digest, d.Manifest); err != nil {
 			s.error("", "", err)
-			r.finish()
-			return r
+			return finish()
 		}
 		r.RootDigest = d.Digest.String()
 		if requested, ok := parsed.(name.Digest); ok && requested.DigestStr() != r.RootDigest {
 			s.error("", r.RootDigest, fmt.Errorf("requested digest does not match received manifest"))
-			r.finish()
-			return r
+			return finish()
 		}
 		if d.MediaType.IsIndex() {
 			idx, e := d.ImageIndex()
@@ -102,8 +112,7 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 			s.add(result("", r.RootDigest, Unknown, "UNSUPPORTED_MANIFEST", "Unsupported manifest media type "+string(d.MediaType)))
 		}
 	}
-	r.finish()
-	return r
+	return finish()
 }
 func (s *scanner) add(r Result) { s.report.Results = append(s.report.Results, r) }
 func (s *scanner) error(platform, digest string, err error) {

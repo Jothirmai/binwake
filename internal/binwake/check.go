@@ -76,12 +76,15 @@ func lookup(f *filesystem, cmd, wd, envPath string, explicitPATH bool) (string, 
 }
 func (f *filesystem) check(config *v1.ConfigFile, arch, override string, r *Result) {
 	cmd := ""
+	var args []string
 	if override != "" {
 		cmd = override
 	} else if len(config.Config.Entrypoint) > 0 {
 		cmd = config.Config.Entrypoint[0]
+		args = append(append([]string{}, config.Config.Entrypoint[1:]...), config.Config.Cmd...)
 	} else if len(config.Config.Cmd) > 0 {
 		cmd = config.Config.Cmd[0]
+		args = config.Config.Cmd[1:]
 	}
 	r.Startup = cmd
 	if cmd == "" {
@@ -106,9 +109,25 @@ func (f *filesystem) check(config *v1.ConfigFile, arch, override string, r *Resu
 			explicitPATH = true
 		}
 	}
+	if f.shellDelegation {
+		for _, entry := range config.Config.Env {
+			key, value, _ := strings.Cut(entry, "=")
+			if value != "" && (key == "BASH_ENV" || key == "ENV" || key == "SHELLOPTS" || strings.HasPrefix(key, "BASH_FUNC_")) {
+				f.shellEnvUnsafe = true
+				break
+			}
+		}
+	}
 	p, n, err := lookup(f, cmd, wd, envPath, explicitPATH)
 	if err == nil {
 		err = f.follow(p, n, arch, wd, envPath, explicitPATH, "startup", r, map[string]bool{}, 0)
+	}
+	if err == nil && f.shellDelegation && shellName(cmd) && override == "" && len(args) > 0 {
+		if len(args) < 2 || args[0] != "-c" {
+			err = issue(Unknown, "SHELL_DELEGATION_UNSUPPORTED", "Only literal shell -c commands and shebang scripts are modeled", p)
+		} else {
+			err = f.followShell(literalShell(args[1]), p, arch, wd, envPath, explicitPATH, r, map[string]bool{p: true}, 0)
+		}
 	}
 	if err != nil {
 		r.Status = err.status
@@ -122,10 +141,14 @@ func (f *filesystem) check(config *v1.ConfigFile, arch, override string, r *Resu
 			return
 		}
 		r.Status = Pass
-		r.Findings = append(r.Findings, Finding{Code: "STARTUP_DEPENDENCIES_MATCH", Message: "Startup chain and supported ELF DT_NEEDED dependencies passed static inspection; symbol compatibility and runtime behavior are not verified."})
+		r.Findings = append(r.Findings, Finding{Code: "STARTUP_DEPENDENCIES_MATCH", Message: "Startup chain and supported ELF DT_NEEDED dependencies passed static inspection; GNU version definitions are checked where supported; symbol binding and runtime behavior are not verified."})
 		return
 	}
 	r.Status = Pass
+	if f.shellDelegation {
+		r.Findings = append(r.Findings, Finding{Code: "STARTUP_SHELL_MATCH", Message: "Native startup chain and supported literal shell delegation passed static inspection."})
+		return
+	}
 	r.Findings = append(r.Findings, Finding{Code: "STARTUP_CHAIN_MATCH", Message: "Checked startup executable and recognized interpreter/loader chain for native " + arch + ". This is not a runtime smoke test."})
 }
 func (f *filesystem) follow(p string, n *node, arch, wd, envPath string, explicitPATH bool, role string, r *Result, seen map[string]bool, depth int) *failure {
@@ -203,7 +226,15 @@ func (f *filesystem) follow(p string, n *node, arch, wd, envPath string, explici
 		if fail != nil {
 			return fail
 		}
-		return f.follow(x, m, arch, wd, envPath, explicitPATH, "env command", r, seen, depth+1)
+		if failure := f.follow(x, m, arch, wd, envPath, explicitPATH, "env command", r, seen, depth+1); failure != nil {
+			return failure
+		}
+	}
+	if f.shellDelegation && shellInterpreter(e) {
+		if n.shell == nil {
+			return issue(Unknown, "SHELL_DELEGATION_UNSUPPORTED", "Shell body metadata unavailable", p)
+		}
+		return f.followShell(*n.shell, p, arch, wd, envPath, explicitPATH, r, seen, depth)
 	}
 	return nil
 }

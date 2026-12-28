@@ -1,0 +1,65 @@
+{
+  "method": "One sequential cold-process registry inspection per immutable image; wall time includes registry transfer. Peak RSS is Linux wait4 ru_maxrss in KiB.",
+  "results": [
+    {
+      "name": "calico-bad",
+      "platform": "linux/arm64",
+      "digest": "sha256:5e5f9bef82e16e38833ddd37f92d14bcb232c7538e237cb87362380331294ea5",
+      "status": "FAIL",
+      "exit_code": 1,
+      "expected_exit": 1,
+      "expected_finding": "ARCH_MISMATCH",
+      "findings": [
+        "ARCH_MISMATCH"
+      ],
+      "elapsed_seconds": 9.57,
+      "peak_rss_kib": 53964,
+      "matched": true
+    },
+    {
+      "name": "calico-good",
+      "platform": "linux/arm64",
+      "digest": "sha256:067c56226281b6324e2ab8a1716bce3b1d04ee9949704244e6a2a55a53b3f862",
+      "status": "PASS",
+      "exit_code": 0,
+      "expected_exit": 0,
+      "expected_finding": "STARTUP_DEPENDENCIES_MATCH",
+      "findings": [
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 10.04,
+      "peak_rss_kib": 52184,
+      "matched": true
+    },
+    {
+      "name": "minideb-bad",
+      "platform": "linux/amd64",
+      "digest": "sha256:e9e96c13cfec9f22f932d616c3fe0c2f843227ba118b205cd1e8959c97e9848c",
+      "status": "FAIL",
+      "exit_code": 1,
+      "expected_exit": 1,
+      "expected_finding": "ARCH_MISMATCH",
+      "findings": [
+        "ARCH_MISMATCH"
+      ],
+      "elapsed_seconds": 10.8,
+      "peak_rss_kib": 38092,
+      "matched": true
+    },
+    {
+      "name": "minideb-good",
+      "platform": "linux/amd64",
+      "digest": "sha256:b7079b39e68eec9d784ac6eddcc1dbde7fd7f2084db7bb46a109ae3e5a623036",
+      "status": "PASS",
+      "exit_code": 0,
+      "expected_exit": 0,
+      "expected_finding": "STARTUP_DEPENDENCIES_MATCH",
+      "findings": [
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 11.831,
+      "peak_rss_kib": 34900,
+      "matched": true
+    }
+  ]
+}

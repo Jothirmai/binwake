@@ -99,6 +99,13 @@ for name, files in [
 ]:
     tags[name] = image("amd64", 62, files=files)["digest"]
 
+for tag, machine in [("shell-pass",62),("shell-fail",183)]:
+    tags[tag] = image("amd64",62,files=[
+        ("app",b"#!/bin/sh\nset -e\nexec /server\n",0o755),
+        ("bin/sh",fixture_elf(62),0o755),
+        ("server",fixture_elf(machine),0o755),
+    ])["digest"]
+
 class Handler(BaseHTTPRequestHandler):
     def serve(self, head=False):
         path = self.path

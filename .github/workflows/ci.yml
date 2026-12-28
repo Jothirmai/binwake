@@ -22,6 +22,7 @@ jobs:
       - run: go test -race -shuffle=on -count=3 -cover ./...
       - run: go test ./internal/binwake -run '^$' -fuzz FuzzInspectHeader -fuzztime 10s -parallel 2
       - run: go test ./internal/binwake -run '^$' -fuzz FuzzInspectDynamic -fuzztime 10s -parallel 2
+      - run: go test ./internal/binwake -run '^$' -fuzz FuzzLoaderCache -fuzztime 10s -parallel 2
       - name: Build and verify native release executable
         run: |
           bash scripts/build-release.sh v0.0.0-ci
@@ -31,6 +32,7 @@ jobs:
           tar -xzf "dist/binwake-v0.0.0-ci-linux-$arch.tar.gz" -C "$RUNNER_TEMP/release-smoke"
           "$RUNNER_TEMP/release-smoke/binwake" version
           bash scripts/smoke-release.sh "$RUNNER_TEMP/release-smoke/binwake"
+          bash scripts/verify-native-elf.sh "$RUNNER_TEMP/release-smoke/binwake"
   action-smoke:
     runs-on: ubuntu-latest
     steps:
@@ -64,6 +66,20 @@ jobs:
         with:
           image: ${{ steps.registry.outputs.image }}:dependencies-fail
           dependencies: 'true'
+      - name: Shell delegation detects wrong architecture
+        id: shell-fail
+        continue-on-error: true
+        uses: ./
+        with:
+          image: ${{ steps.registry.outputs.image }}:shell-fail
+          shell-delegation: 'true'
+      - name: Required platform policy blocks incomplete matrix
+        id: required-fail
+        continue-on-error: true
+        uses: ./
+        with:
+          image: ${{ steps.registry.outputs.image }}:pass
+          require-platforms: linux/amd64,linux/arm64
       - name: Wrong architecture must fail
         id: fail
         continue-on-error: true
@@ -94,6 +110,10 @@ jobs:
           max-images: '32'
       - name: Assert actual action outcomes
         env:
+          SHELL_EXIT: ${{ steps.shell-fail.outputs.exit-code }}
+          SHELL_REPORT: ${{ steps.shell-fail.outputs.report }}
+          REQUIRED_EXIT: ${{ steps.required-fail.outputs.exit-code }}
+          REQUIRED_REPORT: ${{ steps.required-fail.outputs.report }}
           DEP_PASS_EXIT: ${{ steps.dependencies-pass.outputs.exit-code }}
           DEP_FAIL_EXIT: ${{ steps.dependencies-fail.outputs.exit-code }}
           DEP_FAIL_OUTCOME: ${{ steps.dependencies-fail.outcome }}
@@ -113,6 +133,14 @@ jobs:
           CUSTOM_EXIT: ${{ steps.custom-budgets.outputs.exit-code }}
           CUSTOM_REPORT: ${{ steps.custom-budgets.outputs.report }}
         run: |
+          [[ "$SHELL_EXIT" == '1' && "$REQUIRED_EXIT" == '1' ]]
+          python3 - "$SHELL_REPORT" "$REQUIRED_REPORT" <<'PY'
+          import json,sys
+          shell,required=(json.load(open(p)) for p in sys.argv[1:])
+          assert shell["status"] == "FAIL" and required["status"] == "FAIL"
+          assert any(s["role"] == "shell delegation" for r in shell["results"] for s in r.get("chain",[]))
+          assert any(f["code"] == "REQUIRED_PLATFORM_MISSING" for r in required["results"] for f in r["findings"])
+          PY
           [[ "$DEP_PASS_EXIT" == '0' && "$DEP_FAIL_EXIT" == '1' && "$DEP_FAIL_OUTCOME" == 'failure' ]]
           python3 - "$DEP_PASS_REPORT" "$DEP_FAIL_REPORT" <<'PY'
           import json,sys
