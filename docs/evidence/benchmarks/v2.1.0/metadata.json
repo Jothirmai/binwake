@@ -1,0 +1,162 @@
+{
+  "date": "2026-12-29",
+  "workflow_run_id": 52538190928,
+  "source_commit": "2a6ed2b37321dbfcf212f28537d82fddcab1baeb",
+  "candidate_binary_version": "v2.0.1-review",
+  "candidate_binary_sha256": "470ea9854bc3f7051e3e3861b2c79755719186a1e04914815e72b2b4a49bc58f",
+  "baseline_binary_sha256": "cbdab34703aedf7fdda5d4652544fafda0f9198b161404a6ae87ecbc3444f799",
+  "release_version": "v2.1.0",
+  "release_note": "Scanner source unchanged from the measured review commit; version string and packaging/documentation differ.",
+  "runner_label": "ubuntu-latest",
+  "tool_versions": {
+    "Binwake baseline": "v2.0.0",
+    "Container Structure Test": "v1.22.1",
+    "Tare": "v0.2.0",
+    "Crane": "v0.22.1",
+    "Docker": "29.4.2",
+    "Go": "1.27.5"
+  },
+  "public_selection": "Binwake and two direct comparison tools only. All 492 comparative measurements are retained privately. Explicitly omit command paths, stdout and stderr.",
+  "published_comparative_rows": 156,
+  "published_defect_rows": 21,
+  "matrix": [
+    {
+      "size_target_mib": 10,
+      "runner_image": "ubuntu26",
+      "runner_image_version": "20261214.36.1",
+      "cpu_model": "AMD EPYC 9V74 80-Core Processor",
+      "logical_cpus": 2,
+      "fixtures": [
+        {
+          "tag": "amd64-good",
+          "arch": "amd64",
+          "actual": "amd64",
+          "good": true,
+          "digest": "sha256:07cebceea4d2aa29102fe8a46204053c734bccfa3c5c7f274289b579ecace32b",
+          "compressed_bytes": 11232972,
+          "layers": 2
+        },
+        {
+          "tag": "amd64-bad",
+          "arch": "amd64",
+          "actual": "arm64",
+          "good": false,
+          "digest": "sha256:165f93ea342f600e207c11290682ffbd73cc36d240147b9d93e150da2c3fefcf",
+          "compressed_bytes": 11168457,
+          "layers": 2
+        },
+        {
+          "tag": "arm64-good",
+          "arch": "arm64",
+          "actual": "arm64",
+          "good": true,
+          "digest": "sha256:d382275d362e45345a0ce805327f3c56af1fa085cca851b147e0ca3f42ca493f",
+          "compressed_bytes": 11168457,
+          "layers": 2
+        },
+        {
+          "tag": "arm64-bad",
+          "arch": "arm64",
+          "actual": "amd64",
+          "good": false,
+          "digest": "sha256:3311111099843f43a3901985b47e30a67fa0abfd5edebf9c3517041de1ef9db5",
+          "compressed_bytes": 11232972,
+          "layers": 2
+        }
+      ],
+      "original_artifact_sha256": "b2444fa12856efed9623088ba7868fc83d37d06a07b8621c6221ffd6ca8d7e61"
+    },
+    {
+      "size_target_mib": 100,
+      "runner_image": "ubuntu26",
+      "runner_image_version": "20261214.36.1",
+      "cpu_model": "AMD EPYC 7763 64-Core Processor",
+      "logical_cpus": 2,
+      "fixtures": [
+        {
+          "tag": "amd64-good",
+          "arch": "amd64",
+          "actual": "amd64",
+          "good": true,
+          "digest": "sha256:92654ae7a677696e75c2c78e01b809afdce653306a96283921d78b86f70c434b",
+          "compressed_bytes": 105644918,
+          "layers": 5
+        },
+        {
+          "tag": "amd64-bad",
+          "arch": "amd64",
+          "actual": "arm64",
+          "good": false,
+          "digest": "sha256:76c9d1c31767b0256509997d9b685d0cd496cbd64215df4bf45d4971edd4a8e9",
+          "compressed_bytes": 105580403,
+          "layers": 5
+        },
+        {
+          "tag": "arm64-good",
+          "arch": "arm64",
+          "actual": "arm64",
+          "good": true,
+          "digest": "sha256:b22da5104ea56e24de5000f5179b91c3f9429b50b5ee3cf7a5bf717c97b1288c",
+          "compressed_bytes": 105580403,
+          "layers": 5
+        },
+        {
+          "tag": "arm64-bad",
+          "arch": "arm64",
+          "actual": "amd64",
+          "good": false,
+          "digest": "sha256:c87cff09d57a834e2b4212148af5710d00549b72b97b1147407821edf53c43e8",
+          "compressed_bytes": 105644918,
+          "layers": 5
+        }
+      ],
+      "original_artifact_sha256": "4aae6304819d207de4113297b1f68508c3ecee367cf87fbd2cc9b3884a95595a"
+    },
+    {
+      "size_target_mib": 350,
+      "runner_image": "ubuntu26",
+      "runner_image_version": "20261214.36.1",
+      "cpu_model": "INTEL(R) XEON(R) PLATINUM 8573C",
+      "logical_cpus": 2,
+      "fixtures": [
+        {
+          "tag": "amd64-good",
+          "arch": "amd64",
+          "actual": "amd64",
+          "good": true,
+          "digest": "sha256:6cf12696698af3f0f27eeced60501317e18dccaa1df3ff0ac236d9ca296d65c7",
+          "compressed_bytes": 367900524,
+          "layers": 15
+        },
+        {
+          "tag": "amd64-bad",
+          "arch": "amd64",
+          "actual": "arm64",
+          "good": false,
+          "digest": "sha256:4b94625772f91975e21c23084e7bc8dfd5734d678ece54cf9f5b266d04ea9f91",
+          "compressed_bytes": 367836009,
+          "layers": 15
+        },
+        {
+          "tag": "arm64-good",
+          "arch": "arm64",
+          "actual": "arm64",
+          "good": true,
+          "digest": "sha256:29aa41f52eeb3d783dcba9b6017fbe9559a480705f40c17c44320c41dbc8ce96",
+          "compressed_bytes": 367836009,
+          "layers": 15
+        },
+        {
+          "tag": "arm64-bad",
+          "arch": "arm64",
+          "actual": "amd64",
+          "good": false,
+          "digest": "sha256:ce96e7297ee2a67b7c3be2ddfa92b88893dbcaf5a3ead636ed0247097c43a343",
+          "compressed_bytes": 367900524,
+          "layers": 15
+        }
+      ],
+      "original_artifact_sha256": "d8d42b1cd30c4631f0458e9164e3a90d2744209febdf994b1ee23babe9d8df81"
+    }
+  ]
+}

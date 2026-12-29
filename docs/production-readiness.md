@@ -3,7 +3,7 @@
 The static scanner remains daemonless. Native runtime verification is a separate,
 explicit opt-in operation for **trusted, locally pulled** images. No static
 result guarantees arbitrary instructions, dynamic loading or application
-initialization. These features are included in v2.0.0; additional checks remain opt-in.
+initialization. The foundation was released in v2.0.0; v2.1.0 adds the context-bound runtime evidence and bounded startup analysis described below. Additional checks remain opt-in.
 
 ## Exact deployment admission
 
