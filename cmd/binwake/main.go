@@ -18,7 +18,7 @@ import (
 var version = "dev"
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "Binwake — native container startup validation\n\nUsage:\n  binwake check [options] IMAGE\n  binwake check [options] --layout DIRECTORY\n  binwake check [options] --oci-archive FILE\n  binwake compare --baseline REPORT --candidate REPORT\n  binwake attest --report REPORT --key PRIVATE.pem\n  binwake predicate --report REPORT\n  binwake verify --attestation FILE --key PUBLIC.pem --digest DIGEST --policy-hash HASH --platforms LIST --checks LIST\n  binwake batch --refs FILE [--policy-file FILE]\n  binwake workload --deployment FILE\n  binwake target-profile\n  binwake observe --pod FILE --node FILE --report FILE --container NAME\n  binwake runtime --trusted-image --image IMAGE --report REPORT --platform PLATFORM\n  binwake publish --image IMAGE --attestation FILE --key PUBLIC.pem\n  binwake discover --image IMAGE\n  binwake admission --policy FILE --key PUBLIC.pem [--request FILE | --tls-cert FILE --tls-key FILE]\n  binwake render --report REPORT --format junit|sarif|cyclonedx\n  binwake version\n\nOptions go before IMAGE. Exit codes: 0 pass, 1 definite failure, 2 incomplete/usage.")
+	fmt.Fprintln(w, "Binwake — native container startup validation\n\nUsage:\n  binwake check [options] IMAGE\n  binwake check [options] --layout DIRECTORY\n  binwake check [options] --oci-archive FILE\n  binwake check [options] --deployment FILE --container NAME\n  binwake compare --baseline REPORT --candidate REPORT\n  binwake attest --report REPORT --key PRIVATE.pem\n  binwake predicate --report REPORT\n  binwake verify --attestation FILE --key PUBLIC.pem --digest DIGEST --policy-hash HASH --platforms LIST --checks LIST\n  binwake batch --refs FILE [--policy-file FILE]\n  binwake workload --deployment FILE\n  binwake target-profile\n  binwake observe --pod FILE --node FILE --report FILE --container NAME\n  binwake runtime --trusted-image --image IMAGE --report REPORT --platform PLATFORM\n  binwake publish --image IMAGE --attestation FILE --key PUBLIC.pem\n  binwake discover --image IMAGE\n  binwake admission --policy FILE --key PUBLIC.pem [--request FILE | --tls-cert FILE --tls-key FILE]\n  binwake render --report REPORT --format junit|sarif|cyclonedx\n  binwake version\n\nOptions go before IMAGE. Exit codes: 0 pass, 1 definite failure, 2 incomplete/usage.")
 }
 func safe(s string) string {
 	return strings.Map(func(r rune) rune {
@@ -153,7 +153,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if (*l == "" && *archive == "" && flags.NArg() != 1) || ((*l != "" || *archive != "") && flags.NArg() != 0) || (*l != "" && *archive != "") || (*f != "text" && *f != "json" && *f != "junit" && *f != "sarif" && *f != "cyclonedx") || *timeout <= 0 || *timeout > time.Hour {
+	if (*l == "" && *archive == "" && (flags.NArg() > 1 || flags.NArg() == 0 && *deploy == "")) || ((*l != "" || *archive != "") && flags.NArg() != 0) || (*l != "" && *archive != "") || (*f != "text" && *f != "json" && *f != "junit" && *f != "sarif" && *f != "cyclonedx") || *timeout <= 0 || *timeout > time.Hour {
 		usage(stderr)
 		return 2
 	}
@@ -228,6 +228,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	ref := ""
 	if flags.NArg() == 1 {
 		ref = flags.Arg(0)
+	} else if o.Deployment != nil && *l == "" && *archive == "" {
+		ref = o.Deployment.Image()
 	}
 	scanCandidate := func() binwake.Report {
 		if *archive != "" {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"binwake/internal/binwake"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -108,5 +109,18 @@ func TestObserveExactDeployment(t *testing.T) {
 		if o := observeDeployment([]byte(bad), []byte(node), r, "app", "exit", 0, "test"); o.Status != binwake.Unknown {
 			t.Fatalf("accepted changed snapshot: %+v", o)
 		}
+	}
+}
+
+func TestCheckDeploymentUsesDeclaredImage(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "pod.json")
+	if e := os.WriteFile(p, []byte(`{"kind":"Pod","metadata":{"name":"p"},"spec":{"containers":[{"name":"app","image":"invalid reference"}]}}`), 0600); e != nil {
+		t.Fatal(e)
+	}
+	var out, errOut bytes.Buffer
+	rc := run([]string{"check", "--deployment", p, "--container", "app", "--format", "json"}, &out, &errOut)
+	var report binwake.Report
+	if rc != 2 || json.Unmarshal(out.Bytes(), &report) != nil || report.Image != "invalid reference" {
+		t.Fatalf("deployment image not selected: rc=%d out=%s err=%s", rc, out.String(), errOut.String())
 	}
 }
