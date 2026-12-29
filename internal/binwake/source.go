@@ -384,7 +384,7 @@ func (s *scanner) image(img v1.Image, digest v1.Hash, size int64, expected *v1.P
 		s.add(result(p, d, Skipped, "PLATFORM_OUT_OF_SCOPE", "Platform or CPU variant outside selected native Linux AMD64/ARM64 scope."))
 		return
 	}
-	r := Result{Platform: p, Digest: d, Status: Unknown, Findings: []Finding{}}
+	r := Result{Platform: p, Digest: d, ConfigDigest: m.Config.Digest.String(), Status: Unknown, Findings: []Finding{}}
 	if expected != nil && expected.Variant != "" && cfg.Variant != "" && expected.Variant != cfg.Variant {
 		s.add(result(p, d, Unknown, "VARIANT_MISMATCH", "Index and config CPU variants differ."))
 		return

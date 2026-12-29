@@ -29,6 +29,9 @@ func readContextSnapshot(path, keyFile string) ([]json.RawMessage, []byte, error
 	if e != nil {
 		return nil, nil, e
 	}
+	if !uniqueJSON(b) {
+		return nil, nil, fmt.Errorf("ambiguous context snapshot JSON")
+	}
 	items, e := binwake.ParseContextObjects(b)
 	if e != nil {
 		return nil, nil, e

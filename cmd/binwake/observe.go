@@ -49,7 +49,7 @@ type observedNode struct {
 		Labels                     map[string]string
 	}
 	Status struct {
-		NodeInfo   struct{ Architecture, OperatingSystem, KernelVersion string }
+		NodeInfo   struct{ Architecture, OperatingSystem, KernelVersion, ContainerRuntimeVersion string }
 		Conditions []observedCondition
 	}
 }
@@ -68,6 +68,10 @@ type deploymentObservation struct {
 	NodeUID             string         `json:"node_uid,omitempty"`
 	NodeResourceVersion string         `json:"node_resource_version,omitempty"`
 	ContainerID         string         `json:"container_id,omitempty"`
+	ContextBinding      string         `json:"context_binding,omitempty"`
+	ManifestDigest      string         `json:"manifest_digest,omitempty"`
+	ConfigDigest        string         `json:"config_digest,omitempty"`
+	RuntimeIdentity     string         `json:"runtime_identity,omitempty"`
 	Mode                string         `json:"mode"`
 	ExpectedExit        *int           `json:"expected_exit,omitempty"`
 	ExitCode            *int           `json:"exit_code,omitempty"`
@@ -94,6 +98,17 @@ func conditionTrue(cs []observedCondition, kind string) bool {
 	return count == 1
 }
 func observeDeployment(podBytes, nodeBytes []byte, report binwake.Report, container, mode string, expected int, currentVersion string) deploymentObservation {
+	return observeDeploymentWithEvidence(podBytes, nodeBytes, report, container, mode, expected, currentVersion, observationInputs{})
+}
+
+type observationInputs struct {
+	objects           []json.RawMessage
+	contextKey        []byte
+	runtime, manifest []byte
+	runtimeKind       string
+}
+
+func observeDeploymentWithEvidence(podBytes, nodeBytes []byte, report binwake.Report, container, mode string, expected int, currentVersion string, inputs observationInputs) deploymentObservation {
 	e := deploymentObservation{EvidenceKind: "operator-kubernetes-api-snapshot", Status: binwake.Unknown, StaticStatus: report.Status, Mode: mode, Digest: report.RootDigest, ContractHash: report.ContractHash, PolicyHash: report.PolicyHash}
 	if mode == "exit" {
 		e.ExpectedExit = &expected
@@ -105,12 +120,14 @@ func observeDeployment(podBytes, nodeBytes []byte, report binwake.Report, contai
 	if report.Status != binwake.Pass && report.Status != binwake.Unknown || report.SchemaVersion != 1 || report.ToolVersion != currentVersion || !evidenceDigest(report.ContractHash) || !evidenceDigest(report.PolicyHash) || !evidenceDigest(report.RootDigest) || report.CommandOverride != "" || container == "" {
 		return unknown("Matching versioned deployment-bound static report required")
 	}
-	// External context requires re-reading and re-binding the actual objects;
-	// a Pod/Node snapshot alone cannot establish their immutable contents.
+	bound := false
 	for _, c := range report.Checks {
 		if c == "external-context" {
-			return unknown("External context snapshot is not established by Pod and Node observation")
+			bound = true
 		}
+	}
+	if bound && len(inputs.objects) == 0 || !bound && len(inputs.objects) != 0 {
+		return unknown("Matching external context snapshot required for the original static binding")
 	}
 	var p observedPod
 	var n observedNode
@@ -159,8 +176,21 @@ func observeDeployment(podBytes, nodeBytes []byte, report binwake.Report, contai
 		return unknown("Cannot normalize PodSpec")
 	}
 	d, err := binwake.ParseDeployment(b, container)
-	if err != nil || d.Hash != report.ContractHash || digestSuffix(d.Image()) != report.RootDigest {
+	if err != nil || digestSuffix(d.Image()) != report.RootDigest {
 		return unknown("Actual PodSpec differs from the exact static deployment contract")
+	}
+	if bound {
+		if err := d.BindContext(inputs.objects, inputs.contextKey); err != nil {
+			return unknown("External context could not be independently rebound")
+		}
+	}
+	if d.Hash != report.ContractHash {
+		return unknown("Actual PodSpec differs from the exact static deployment contract")
+	}
+	if bound {
+		e.ContextBinding = "immutable-resources-rebound"
+	} else {
+		e.ContextBinding = "not-bound"
 	}
 	cs := p.Status.ContainerStatuses
 	switch d.Role {
@@ -178,9 +208,22 @@ func observeDeployment(podBytes, nodeBytes []byte, report binwake.Report, contai
 			actual = &cs[i]
 		}
 	}
-	if actual == nil || actual.ContainerID == "" || digestSuffix(actual.ImageID) != selected.Digest || actual.RestartCount != 0 {
+	if actual == nil || actual.ContainerID == "" || actual.RestartCount != 0 {
 		return unknown("Container runtime digest, ID or restart history is not established")
 	}
+	if len(inputs.runtime) != 0 || len(inputs.manifest) != 0 {
+		if !strings.HasPrefix(n.Status.NodeInfo.ContainerRuntimeVersion, inputs.runtimeKind+"://") || !verifyRuntimeIdentity(inputs, actual, p.Metadata.UID, p.Metadata.Namespace, p.Metadata.Name, container, platform, report.RootDigest, selected) {
+			return unknown("Runtime identity does not establish the exact selected manifest")
+		}
+		e.RuntimeIdentity = inputs.runtimeKind + "-config-and-manifest-proof"
+	} else {
+		if digestSuffix(actual.ImageID) != selected.Digest {
+			return unknown("Container runtime child manifest digest is not established")
+		}
+		e.RuntimeIdentity = "pod-child-manifest"
+	}
+	e.ManifestDigest = selected.Digest
+	e.ConfigDigest = selected.ConfigDigest
 	e.Platform = platform
 	e.KernelRelease = n.Status.NodeInfo.KernelVersion
 	e.PodUID = p.Metadata.UID
@@ -219,6 +262,11 @@ func observeCommand(args []string, out, errOut io.Writer) int {
 	container := f.String("container", "", "selected container")
 	mode := f.String("mode", "ready", "ready or exit")
 	expected := f.Int("expect-exit", 0, "declared expected process exit")
+	contextFile := f.String("context-file", "", "fresh immutable Kubernetes resource snapshot")
+	keyFile := f.String("context-key", "", "protected context HMAC key file")
+	runtimeFile := f.String("runtime-file", "", "operator-captured exact container runtime inspection JSON")
+	runtimeKind := f.String("runtime-kind", "", "containerd, cri-o or docker")
+	proofFile := f.String("manifest-proof", "", "digest-verified manifest graph from manifest-proof")
 	if f.Parse(args) != nil || f.NArg() != 0 || *container == "" || (*mode != "ready" && *mode != "exit") || *expected < 0 || *expected > 255 {
 		return 2
 	}
@@ -237,7 +285,35 @@ func observeCommand(args []string, out, errOut io.Writer) int {
 		fmt.Fprintln(errOut, e)
 		return 2
 	}
-	v := observeDeployment(p, n, r, *container, *mode, *expected, version)
+	objects, key, e := readContextSnapshot(*contextFile, *keyFile)
+	if e != nil {
+		fmt.Fprintln(errOut, "Invalid external context snapshot or key")
+		return 2
+	}
+	for _, item := range objects {
+		if !uniqueJSON(item) {
+			fmt.Fprintln(errOut, "Ambiguous external context object")
+			return 2
+		}
+	}
+	in := observationInputs{objects: objects, contextKey: key, runtimeKind: *runtimeKind}
+	if *runtimeFile != "" || *proofFile != "" || *runtimeKind != "" {
+		if *runtimeFile == "" || *proofFile == "" || (*runtimeKind != "containerd" && *runtimeKind != "cri-o" && *runtimeKind != "docker") {
+			fmt.Fprintln(errOut, "Runtime file, kind and manifest proof must be supplied together")
+			return 2
+		}
+		in.runtime, e = readLimited(*runtimeFile, 4<<20)
+		if e != nil {
+			fmt.Fprintln(errOut, "Invalid runtime snapshot")
+			return 2
+		}
+		in.manifest, e = readLimited(*proofFile, 8<<20)
+		if e != nil {
+			fmt.Fprintln(errOut, "Invalid manifest proof")
+			return 2
+		}
+	}
+	v := observeDeploymentWithEvidence(p, n, r, *container, *mode, *expected, version, in)
 	if e = json.NewEncoder(out).Encode(v); e != nil {
 		return 2
 	}

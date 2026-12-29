@@ -40,6 +40,7 @@ type Step struct {
 type Result struct {
 	Platform          string           `json:"platform"`
 	Digest            string           `json:"digest,omitempty"`
+	ConfigDigest      string           `json:"config_digest,omitempty"`
 	Status            Status           `json:"status"`
 	Startup           string           `json:"startup,omitempty"`
 	Findings          []Finding        `json:"findings"`

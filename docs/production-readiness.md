@@ -157,11 +157,42 @@ the definition of a passing static report.
    platform, compatible kernel, actual repository-qualified child manifest
    digest, container ID, no restarts and the selected observed state.
    Scheduler-added nodeName is excluded from the contract comparison;
-   all other PodSpec mutations require fresh evidence. External context
-   requires independent verification and is not inferred from Pod/Node
-   snapshots. Some runtimes expose only a config digest; that is inconclusive
-   rather than manifest proof. The command reads supplied snapshots only;
-   it does not authenticate the API, schedule a Pod or sign an attestation.
+   all other PodSpec mutations require fresh evidence. When the static report
+   binds immutable external resources, use fresh Kubernetes object JSON
+   with `--context-file` and the same protected 32-byte `--context-key`.
+   The namespace, object UID, contents and original HMAC binding must match.
+   Do not export Secret snapshots, HMAC keys, or full runtime inspection
+   containing environment values to logs or CI artifacts. Scratch
+   `emptyDir` mounts are allowed with the immutable resource binding, but
+   their contents are not modeled: the static result remains INCONCLUSIVE.
+
+   For runtimes whose Pod imageID names the multi-architecture index rather
+   than the actual child, collect a bounded content-addressed manifest graph:
+
+   ```sh
+   binwake manifest-proof --image "$IMAGE_AT_DIGEST" > manifests.json
+   # On the authorized node, fetch the exact Pod container ID (not an image tag).
+   # Preserve just status identity/labels/state/timestamps; never capture env.
+   crictl inspect "$CONTAINER_ID" | jq '{status:(.status|{id,image,imageRef,imageId,labels,state,startedAt,finishedAt,exitCode})}' > runtime.json
+   binwake observe --pod observed-pod.json --node observed-node.json \
+     --report deep.json --container app --mode exit --expect-exit 0 \
+     --runtime-kind containerd --runtime-file runtime.json --manifest-proof manifests.json
+   ```
+
+   The scanner records the verified image config digest. Observation verifies
+   the exact running-container ID, Pod UID, name and namespace, native runtime
+   identity, state and timestamps; the manifest graph must prove that this
+   config identifies **one** child of the verified root. Missing siblings,
+   duplicate config identities, inconsistent image refs and altered snapshots
+   fail closed. A bare config digest without independent root/child manifest
+   provenance is still inconclusive. CRI-O uses the same CRI shape
+   (`--runtime-kind cri-o`); Docker uses a single-container inspect JSON array
+   (`--runtime-kind docker`) containing only ID, image, Config.Image,
+   Kubernetes identity labels and State. Do not save full Docker or CRI
+   inspection output containing secrets. Runtime-specific versions that
+   omit the required identity remain inconclusive. The snapshots are trusted
+   operator inputs, not signed runtime attestations. Observation does not
+   authenticate the API, schedule a Pod or authorize admission.
 
 Profile and deployment observations are separate JSON evidence. A successful
 observation does not upgrade INCONCLUSIVE to static PASS, override a confirmed

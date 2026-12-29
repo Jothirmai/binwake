@@ -36,10 +36,11 @@ type boundMount struct {
 	Modes map[string]int64
 }
 type boundContext struct {
-	env, envFrom map[string]string
-	mounts       []boundMount
-	sensitive    bool
-	bytes        int
+	env, envFrom  map[string]string
+	mounts        []boundMount
+	mutableMounts bool
+	sensitive     bool
+	bytes         int
 }
 type namedRef struct {
 	Name, Key string
@@ -129,6 +130,33 @@ func parseContextSource(raw json.RawMessage, from bool) (ContextRef, string, str
 	}
 	return ContextRef{Kind: kind, Name: ref.Name}, ref.Key, x.Prefix, nil
 }
+
+// Scratch mounts can be bound to the exact PodSpec but their contents are
+// never assumed empty or immutable: an init container or the process can write.
+func (d *Deployment) scratchMount(m workloadMount) bool {
+	if m.Name == "" || m.SubPath != "" || m.SubPathExpr != "" || (m.MountPropagation != "" && m.MountPropagation != "None") || m.MountPath == "/" || !strings.HasPrefix(m.MountPath, "/") || path.Clean(m.MountPath) != m.MountPath || len(m.MountPath) > 4096 {
+		return false
+	}
+	matches := 0
+	for _, raw := range d.pod.Volumes {
+		var nameOnly struct{ Name string }
+		if json.Unmarshal(raw, &nameOnly) != nil || nameOnly.Name != m.Name {
+			continue
+		}
+		matches++
+		var v struct {
+			Name     string
+			EmptyDir *struct{ Medium, SizeLimit string }
+		}
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&v) != nil || v.EmptyDir == nil || (v.EmptyDir.Medium != "" && v.EmptyDir.Medium != "Memory") {
+			return false
+		}
+	}
+	return matches == 1
+}
+
 func (d *Deployment) volume(m workloadMount) (ContextRef, *int64, []contextItem, error) {
 	if m.Name == "" || m.SubPath != "" || m.SubPathExpr != "" || (m.MountPropagation != "" && m.MountPropagation != "None") || m.MountPath == "/" || !strings.HasPrefix(m.MountPath, "/") || path.Clean(m.MountPath) != m.MountPath || len(m.MountPath) > 4096 || d.pod.SecurityContext.FSGroup != nil {
 		return ContextRef{}, nil, nil, fmt.Errorf("unsupported mount options")
@@ -175,6 +203,9 @@ func (d *Deployment) ContextReferences() ([]ContextRef, error) {
 		}
 	}
 	for _, m := range d.container.VolumeMounts {
+		if d.scratchMount(m) {
+			continue
+		}
 		r, _, _, e := d.volume(m)
 		if e != nil {
 			return nil, e
@@ -329,7 +360,19 @@ func (d *Deployment) BindContext(objects []json.RawMessage, key []byte) error {
 			binding.env[v.Name] = s
 		}
 	}
-	for _, m := range d.container.VolumeMounts {
+	for mi, m := range d.container.VolumeMounts {
+		for pi, prior := range d.container.VolumeMounts {
+			if pi == mi {
+				continue
+			}
+			if prior.MountPath == m.MountPath || strings.HasPrefix(prior.MountPath, m.MountPath+"/") || strings.HasPrefix(m.MountPath, prior.MountPath+"/") {
+				return fmt.Errorf("overlapping context mounts")
+			}
+		}
+		if d.scratchMount(m) {
+			binding.mutableMounts = true
+			continue
+		}
 		r, mode, items, e := d.volume(m)
 		if e != nil {
 			return e
@@ -423,6 +466,9 @@ func ParseContextObjects(b []byte) ([]json.RawMessage, error) {
 func (d *Deployment) overlay(f *filesystem) *failure {
 	if d.context == nil {
 		return nil
+	}
+	if d.context.mutableMounts {
+		return issue(Unknown, "DEPLOYMENT_MOUNT_UNVERIFIED", "Declared scratch volume contents require actual runtime observation", "")
 	}
 	bad := func() *failure {
 		return issue(Unknown, "DEPLOYMENT_MOUNT_UNVERIFIED", "Immutable external mount could not be modeled safely", "")
