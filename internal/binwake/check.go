@@ -40,7 +40,7 @@ func lookup(f *filesystem, cmd, wd, envPath string, explicitPATH bool) (string, 
 		}
 		x, n, err := f.resolve(p, false)
 		if err != nil {
-			return x, nil, resolveError(p, err)
+			return x, nil, f.withRemoval(resolveError(p, err), p, x)
 		}
 		return x, n, nil
 	}
@@ -105,7 +105,13 @@ func (f *filesystem) check(config *v1.ConfigFile, arch, override string, r *Resu
 	explicitPATH := false
 	for _, item := range config.Config.Env {
 		if strings.HasPrefix(item, "PATH=") {
-			envPath = strings.TrimPrefix(item, "PATH=")
+			value := strings.TrimPrefix(item, "PATH=")
+			if explicitPATH && envPath != value {
+				r.Status = Unknown
+				r.Findings = append(r.Findings, Finding{Code: "PATH_AMBIGUOUS", Message: "Image declares conflicting PATH values"})
+				return
+			}
+			envPath = value
 			explicitPATH = true
 		}
 	}
@@ -141,6 +147,9 @@ func (f *filesystem) check(config *v1.ConfigFile, arch, override string, r *Resu
 			return
 		}
 		r.Status = Pass
+		if f.options.ABI {
+			r.Findings = append(r.Findings, Finding{Code: "ABI_SYMBOL_INVENTORY_MATCH", Message: "Validated strong relocation-referenced symbol availability and declared x86 ISA requirements; exact binding, execution and undeclared CPU instructions are not verified."})
+		}
 		r.Findings = append(r.Findings, Finding{Code: "STARTUP_DEPENDENCIES_MATCH", Message: "Startup chain and supported ELF DT_NEEDED dependencies passed static inspection; GNU version definitions are checked where supported; symbol binding and runtime behavior are not verified."})
 		return
 	}
@@ -194,7 +203,7 @@ func (f *filesystem) follow(p string, n *node, arch, wd, envPath string, explici
 		if err != nil {
 			ff := resolveError(e.interpreter, err)
 			ff.finding.Code = "ELF_LOADER_UNRESOLVED"
-			return ff
+			return f.withRemoval(ff, e.interpreter, x)
 		}
 		if m.exe.format != "ELF" {
 			return issue(Fail, "ELF_LOADER_FORMAT", "ELF program interpreter is not an ELF file", x)
@@ -210,7 +219,7 @@ func (f *filesystem) follow(p string, n *node, arch, wd, envPath string, explici
 	}
 	x, m, err := f.resolve(interpreter, false)
 	if err != nil {
-		return resolveError(interpreter, err)
+		return f.withRemoval(resolveError(interpreter, err), interpreter, x)
 	}
 	if fail := f.follow(x, m, arch, wd, envPath, explicitPATH, "script interpreter", r, seen, depth+1); fail != nil {
 		return fail

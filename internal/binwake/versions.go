@@ -1,7 +1,6 @@
 package binwake
 
 import (
-	"encoding/binary"
 	"fmt"
 )
 
@@ -33,7 +32,7 @@ func elfHash(s string) uint32 {
 // GNU symbol-version records are linked structures addressed through
 // PT_LOAD segments. Read only file-backed bytes within the retained prefix.
 func versionBytes(b []byte, addr uint64) ([]byte, error) {
-	bo := binary.LittleEndian
+	bo := elfOrder(b)
 	phoff := bo.Uint64(b[32:40])
 	ents, num := uint64(bo.Uint16(b[54:56])), uint64(bo.Uint16(b[56:58]))
 	var out []byte
@@ -68,7 +67,7 @@ func readVersions(b []byte, t versionTags, get func(uint64) (string, error), d *
 	if t.seen[0x6ffffffe] != t.seen[0x6fffffff] || t.seen[0x6ffffffc] != t.seen[0x6ffffffd] {
 		return fmt.Errorf("incomplete version table tags")
 	}
-	bo := binary.LittleEndian
+	bo := elfOrder(b)
 	record := func(table []byte, off uint64, n uint64) ([]byte, error) {
 		if off > uint64(len(table)) || n > uint64(len(table))-off {
 			return nil, fmt.Errorf("truncated version table")
@@ -112,6 +111,16 @@ func readVersions(b []byte, t versionTags, get func(uint64) (string, error), d *
 				name, err := get(uint64(bo.Uint32(a[8:12])))
 				if err != nil || name == "" || elfHash(name) != bo.Uint32(a[:4]) {
 					return fmt.Errorf("invalid VERNEED version name or hash")
+				}
+				idx := bo.Uint16(a[6:8]) & 0x7fff
+				if d.requirementIndices == nil {
+					d.requirementIndices = map[uint16]string{}
+				}
+				if idx > 1 {
+					if old, exists := d.requirementIndices[idx]; exists && old != name {
+						return fmt.Errorf("conflicting version requirement index")
+					}
+					d.requirementIndices[idx] = name
 				}
 				d.requirements = append(d.requirements, versionRequirement{provider, name, bo.Uint16(a[4:6])&2 != 0})
 				an := uint64(bo.Uint32(a[12:16]))
@@ -165,6 +174,14 @@ func readVersions(b []byte, t versionTags, get func(uint64) (string, error), d *
 						return fmt.Errorf("invalid VERDEF name hash")
 					}
 					d.versions[name] = true
+					if d.versionIndices == nil {
+						d.versionIndices = map[uint16]string{}
+					}
+					idx := bo.Uint16(p[4:6]) & 0x7fff
+					if old, exists := d.versionIndices[idx]; exists && old != name {
+						return fmt.Errorf("conflicting version definition index")
+					}
+					d.versionIndices[idx] = name
 				}
 				an := uint64(bo.Uint32(a[4:8]))
 				if j+1 < count && an < 8 || j+1 == count && an != 0 {

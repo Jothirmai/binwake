@@ -1,0 +1,23 @@
+good PASS ['STARTUP_DEPENDENCIES_MATCH']
+bad FAIL ['LIBRARY_VERSION_MISMATCH']
+missing FAIL ['LIBRARY_MISSING']
+symbol PASS ['STARTUP_DEPENDENCIES_MATCH']
+good PASS ['ABI_SYMBOL_INVENTORY_MATCH', 'STARTUP_DEPENDENCIES_MATCH']
+symbol FAIL ['ABI_SYMBOL_MISSING']
+copy-good PASS ['ABI_SYMBOL_INVENTORY_MATCH', 'STARTUP_DEPENDENCIES_MATCH']
+copy-symbol FAIL ['ABI_SYMBOL_MISSING']
+zero-good PASS ['ABI_SYMBOL_INVENTORY_MATCH', 'STARTUP_DEPENDENCIES_MATCH']
+zero-symbol FAIL ['ABI_SYMBOL_MISSING']
+zero-copy-good PASS ['ABI_SYMBOL_INVENTORY_MATCH', 'STARTUP_DEPENDENCIES_MATCH']
+zero-copy-symbol FAIL ['ABI_SYMBOL_MISSING']
+Native runtime oracle good exit=0
+Native runtime oracle bad exit=1
+Native runtime oracle symbol exit=127
+Native runtime oracle missing exit=127
+Native runtime oracle copy-good exit=0
+Native runtime oracle copy-symbol exit=127
+Native runtime oracle zero-version-app-good exit=0
+Native runtime oracle zero-version-app-symbol exit=127
+Native runtime oracle zero-version-copy-app-good exit=0
+Native runtime oracle zero-version-copy-app-symbol exit=127
+Native compiled ELF version and relocation-symbol controls passed for amd64

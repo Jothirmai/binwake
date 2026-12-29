@@ -2,7 +2,6 @@ package binwake
 
 import (
 	"bytes"
-	"encoding/binary"
 	"strings"
 )
 
@@ -24,6 +23,21 @@ func glibcDefaultDirs(b []byte, arch, soname string) []string {
 			return nil
 		}
 		triplet = "aarch64-linux-gnu"
+	case "riscv64":
+		if soname != "ld-linux-riscv64-lp64d.so.1" && soname != "ld-linux-riscv64-lp64.so.1" {
+			return nil
+		}
+		triplet = "riscv64-linux-gnu"
+	case "ppc64le":
+		if soname != "ld64.so.2" {
+			return nil
+		}
+		triplet = "powerpc64le-linux-gnu"
+	case "s390x":
+		if soname != "ld64.so.1" {
+			return nil
+		}
+		triplet = "s390x-linux-gnu"
 	default:
 		return nil
 	}
@@ -32,7 +46,7 @@ func glibcDefaultDirs(b []byte, arch, soname string) []string {
 		{"/lib64", "/usr/lib64"},
 		{"/lib", "/usr/lib"},
 	}
-	bo := binary.LittleEndian
+	bo := elfOrder(b)
 	phoff := bo.Uint64(b[32:40])
 	ents, num := uint64(bo.Uint16(b[54:56])), uint64(bo.Uint16(b[56:58]))
 	var chosen []string

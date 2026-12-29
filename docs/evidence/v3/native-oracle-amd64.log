@@ -1,0 +1,253 @@
+good PASS ['STARTUP_DEPENDENCIES_MATCH']
+bad FAIL ['LIBRARY_VERSION_MISMATCH']
+missing FAIL ['LIBRARY_MISSING']
+symbol PASS ['STARTUP_DEPENDENCIES_MATCH']
+good PASS ['ABI_SYMBOL_INVENTORY_MATCH', 'STARTUP_DEPENDENCIES_MATCH']
+symbol FAIL ['ABI_SYMBOL_MISSING']
+copy-good PASS ['ABI_SYMBOL_INVENTORY_MATCH', 'STARTUP_DEPENDENCIES_MATCH']
+copy-symbol FAIL ['ABI_SYMBOL_MISSING']
+Native runtime oracle good exit=0
+Native runtime oracle bad exit=1
+Native runtime oracle symbol exit=127
+Native runtime oracle missing exit=127
+Native runtime oracle copy-good exit=0
+Native runtime oracle copy-symbol exit=127
+[
+  {
+    "case": "good",
+    "arch": "amd64",
+    "expected": "PASS",
+    "binwake_v2_checks": {
+      "status": "PASS",
+      "exit": 0,
+      "ms": 8.483,
+      "peak_rss_kib": 19836,
+      "codes": [
+        "STARTUP_DEPENDENCIES_MATCH"
+      ]
+    },
+    "binwake_abi": {
+      "status": "PASS",
+      "exit": 0,
+      "ms": 10.825,
+      "peak_rss_kib": 19836,
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ]
+    },
+    "tare_scan": {
+      "status": "PASS",
+      "exit": 0,
+      "ms": 7.833,
+      "peak_rss_kib": 19836,
+      "codes": [],
+      "tare_summary": {
+        "total": 1,
+        "ok": 1,
+        "static": 0,
+        "dynamic_ok": 1,
+        "errors": 0,
+        "warnings": 4
+      },
+      "tare_truncated": false
+    },
+    "cst_tar": {
+      "status": "PASS",
+      "exit": 0,
+      "ms": 12.159,
+      "peak_rss_kib": 20220,
+      "configured_assertions": 2,
+      "assertion_results": [
+        {
+          "Name": "File Existence Test: configured launch executable",
+          "Pass": true,
+          "Duration": 0
+        },
+        {
+          "Name": "File Existence Test: configured dependency path",
+          "Pass": true,
+          "Duration": 0
+        }
+      ]
+    }
+  },
+  {
+    "case": "bad",
+    "arch": "amd64",
+    "expected": "FAIL",
+    "binwake_v2_checks": {
+      "status": "FAIL",
+      "exit": 1,
+      "ms": 6.896,
+      "peak_rss_kib": 20220,
+      "codes": [
+        "LIBRARY_VERSION_MISMATCH"
+      ]
+    },
+    "binwake_abi": {
+      "status": "FAIL",
+      "exit": 1,
+      "ms": 8.556,
+      "peak_rss_kib": 20220,
+      "codes": [
+        "LIBRARY_VERSION_MISMATCH"
+      ]
+    },
+    "tare_scan": {
+      "status": "PASS",
+      "exit": 0,
+      "ms": 6.819,
+      "peak_rss_kib": 20220,
+      "codes": [],
+      "tare_summary": {
+        "total": 1,
+        "ok": 1,
+        "static": 0,
+        "dynamic_ok": 1,
+        "errors": 0,
+        "warnings": 4
+      },
+      "tare_truncated": false
+    },
+    "cst_tar": {
+      "status": "PASS",
+      "exit": 0,
+      "ms": 15.324,
+      "peak_rss_kib": 20260,
+      "configured_assertions": 2,
+      "assertion_results": [
+        {
+          "Name": "File Existence Test: configured launch executable",
+          "Pass": true,
+          "Duration": 0
+        },
+        {
+          "Name": "File Existence Test: configured dependency path",
+          "Pass": true,
+          "Duration": 0
+        }
+      ]
+    }
+  },
+  {
+    "case": "missing",
+    "arch": "amd64",
+    "expected": "FAIL",
+    "binwake_v2_checks": {
+      "status": "FAIL",
+      "exit": 1,
+      "ms": 8.172,
+      "peak_rss_kib": 20260,
+      "codes": [
+        "LIBRARY_MISSING"
+      ]
+    },
+    "binwake_abi": {
+      "status": "FAIL",
+      "exit": 1,
+      "ms": 6.849,
+      "peak_rss_kib": 20260,
+      "codes": [
+        "LIBRARY_MISSING"
+      ]
+    },
+    "tare_scan": {
+      "status": "FAIL",
+      "exit": 1,
+      "ms": 7.736,
+      "peak_rss_kib": 20260,
+      "codes": [],
+      "tare_summary": {
+        "total": 1,
+        "ok": 0,
+        "static": 0,
+        "dynamic_ok": 0,
+        "errors": 1,
+        "warnings": 4
+      },
+      "tare_truncated": false
+    },
+    "cst_tar": {
+      "status": "FAIL",
+      "exit": 1,
+      "ms": 11.391,
+      "peak_rss_kib": 20264,
+      "configured_assertions": 2,
+      "assertion_results": [
+        {
+          "Name": "File Existence Test: configured launch executable",
+          "Pass": true,
+          "Duration": 0
+        },
+        {
+          "Name": "File Existence Test: configured dependency path",
+          "Pass": false,
+          "Errors": [
+            "Error examining file in container: lstat /tmp/extracttar3524668501/lib/libfixture.so: no such file or directory"
+          ],
+          "Duration": 0
+        }
+      ]
+    }
+  },
+  {
+    "case": "symbol",
+    "arch": "amd64",
+    "expected": "FAIL",
+    "binwake_v2_checks": {
+      "status": "PASS",
+      "exit": 0,
+      "ms": 8.552,
+      "peak_rss_kib": 20264,
+      "codes": [
+        "STARTUP_DEPENDENCIES_MATCH"
+      ]
+    },
+    "binwake_abi": {
+      "status": "FAIL",
+      "exit": 1,
+      "ms": 7.777,
+      "peak_rss_kib": 20264,
+      "codes": [
+        "ABI_SYMBOL_MISSING"
+      ]
+    },
+    "tare_scan": {
+      "status": "PASS",
+      "exit": 0,
+      "ms": 7.265,
+      "peak_rss_kib": 20264,
+      "codes": [],
+      "tare_summary": {
+        "total": 1,
+        "ok": 1,
+        "static": 0,
+        "dynamic_ok": 1,
+        "errors": 0,
+        "warnings": 4
+      },
+      "tare_truncated": false
+    },
+    "cst_tar": {
+      "status": "PASS",
+      "exit": 0,
+      "ms": 13.335,
+      "peak_rss_kib": 20264,
+      "configured_assertions": 2,
+      "assertion_results": [
+        {
+          "Name": "File Existence Test: configured launch executable",
+          "Pass": true,
+          "Duration": 0
+        },
+        {
+          "Name": "File Existence Test: configured dependency path",
+          "Pass": true,
+          "Duration": 0
+        }
+      ]
+    }
+  }
+]
+Native compiled ELF version and relocation-symbol controls passed for amd64

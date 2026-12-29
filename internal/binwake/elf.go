@@ -16,6 +16,7 @@ type executable struct {
 	uncertain                                    bool
 	dynamic                                      bool
 	objectType                                   uint16
+	flags                                        uint32
 }
 
 func inspectHeader(b []byte, size int64) executable {
@@ -131,6 +132,16 @@ func elfObjectHeader(b []byte, size int64, requireEntry bool) executable {
 		e.arch = "amd64"
 	case 183:
 		e.arch = "arm64"
+	case 243:
+		e.arch = "riscv64"
+	case 21:
+		if b[5] == 1 {
+			e.arch = "ppc64le"
+		} else {
+			e.arch = "ppc64"
+		}
+	case 22:
+		e.arch = "s390x"
 	case 3:
 		e.arch = "386"
 	case 40:
@@ -138,8 +149,11 @@ func elfObjectHeader(b []byte, size int64, requireEntry bool) executable {
 	default:
 		e.arch = fmt.Sprintf("ELF_MACHINE_%d", machine)
 	}
-	if (machine == 62 || machine == 183) && (b[4] != 2 || b[5] != 1) {
-		return bad("native AMD64/ARM64 ELF must be little-endian ELF64")
+	if (machine == 62 || machine == 183 || machine == 243 || machine == 21 && e.arch == "ppc64le") && (b[4] != 2 || b[5] != 1) || machine == 22 && (b[4] != 2 || b[5] != 2) {
+		return bad("ELF class or byte order does not match the supported architecture")
+	}
+	if b[4] == 2 {
+		e.flags = order.Uint32(b[48:52])
 	}
 	typ := order.Uint16(b[16:18])
 	e.objectType = typ
@@ -228,4 +242,36 @@ func elfObjectHeader(b []byte, size int64, requireEntry bool) executable {
 		return uncertain("ELF entry point is zero or outside executable load segments")
 	}
 	return e
+}
+
+// ELF64 dynamic metadata uses the object's native byte order; callers
+// validate the ELF header and class before accessing program-header fields.
+func elfOrder(b []byte) binary.ByteOrder {
+	if len(b) > 5 && b[5] == 2 {
+		return binary.BigEndian
+	}
+	return binary.LittleEndian
+}
+
+func supportedELFABI(arch string) bool {
+	switch arch {
+	case "amd64", "arm64", "riscv64", "ppc64le", "s390x":
+		return true
+	}
+	return false
+}
+func copyRelocation(arch string, typ uint32) bool {
+	switch arch {
+	case "amd64":
+		return typ == 5
+	case "arm64":
+		return typ == 1024
+	case "riscv64":
+		return typ == 4
+	case "ppc64le":
+		return typ == 19
+	case "s390x":
+		return typ == 9
+	}
+	return false
 }

@@ -1,0 +1,135 @@
+{
+  "source_commit": "bbc08adf0036b9484b045b9584767b8e79f65ed4",
+  "workflow_run": "https://github.com/Jothirmai/binwake/actions/runs/52414608056",
+  "scanner_version": "v4-corpus.bbc08adf0036",
+  "attempted": 550,
+  "root_digests_resolved": 550,
+  "target_manifests_observed": 542,
+  "images_with_layer_bytes": 536,
+  "outcomes": {
+    "PASS": 440,
+    "FAIL": 8,
+    "INCONCLUSIVE": 102
+  },
+  "differential_vs_round1": [
+    {
+      "input": "docker.io/library/mongo@sha256:0d40829ed84f1f8fe9f6ebc5d2a7839e55751bf350c22ba61306128040ba878d",
+      "old": "PASS",
+      "new": "INCONCLUSIVE",
+      "codes": [
+        "LIBRARY_SEARCH_UNSUPPORTED"
+      ]
+    },
+    {
+      "input": "docker.io/library/mongo@sha256:452bdaf2127b8ff851e31410a267809b9829eded219979f2210e7c7efb85a058",
+      "old": "PASS",
+      "new": "INCONCLUSIVE",
+      "codes": [
+        "LIBRARY_SEARCH_UNSUPPORTED"
+      ]
+    },
+    {
+      "input": "docker.io/library/mongo@sha256:798193aa1672bb8afd04afd2d1cca5db88e9f2f4a269215e984fbb9ecebcdee5",
+      "old": "PASS",
+      "new": "INCONCLUSIVE",
+      "codes": [
+        "LIBRARY_SEARCH_UNSUPPORTED"
+      ]
+    },
+    {
+      "input": "docker.io/library/mongo@sha256:6fe1fa3359df93c70add59458a3b799dfb9bed3354909ce77d8026227986248e",
+      "old": "PASS",
+      "new": "INCONCLUSIVE",
+      "codes": [
+        "LIBRARY_SEARCH_UNSUPPORTED"
+      ]
+    },
+    {
+      "input": "docker.io/library/mongo@sha256:9441accde1ef1963cd2c03f8b375d0e68fd0eec1ee087fb5735a4a688023e4f4",
+      "old": "PASS",
+      "new": "INCONCLUSIVE",
+      "codes": [
+        "LIBRARY_SEARCH_UNSUPPORTED"
+      ]
+    },
+    {
+      "input": "docker.io/library/mongo@sha256:f3ab7aaf2a3e69494655e418eb450569a0bb6a1a913c3dc624245a0000bfaf4b",
+      "old": "PASS",
+      "new": "INCONCLUSIVE",
+      "codes": [
+        "LIBRARY_SEARCH_UNSUPPORTED"
+      ]
+    },
+    {
+      "input": "docker.io/library/mongo@sha256:34be06c7f5c32c92e765027e9a06b6dd7765906e724a809e3e988155695bf236",
+      "old": "PASS",
+      "new": "INCONCLUSIVE",
+      "codes": [
+        "LIBRARY_SEARCH_UNSUPPORTED"
+      ]
+    },
+    {
+      "input": "docker.io/library/mongo@sha256:b68f7563557c06f67743c3b8387a4a43773134507bcb93bd991cf05409c7e88b",
+      "old": "PASS",
+      "new": "INCONCLUSIVE",
+      "codes": [
+        "LIBRARY_SEARCH_UNSUPPORTED"
+      ]
+    },
+    {
+      "input": "docker.io/library/mongo@sha256:ac2c450993fad94bef1f29ce542544177aa677d7d3aae2301060f08a533eb52f",
+      "old": "PASS",
+      "new": "INCONCLUSIVE",
+      "codes": [
+        "LIBRARY_SEARCH_UNSUPPORTED"
+      ]
+    },
+    {
+      "input": "docker.io/library/mongo@sha256:a387ca714af4a646dc05ae2006998315875726f93be45fe83be5f7076b636afa",
+      "old": "PASS",
+      "new": "INCONCLUSIVE",
+      "codes": [
+        "LIBRARY_SEARCH_UNSUPPORTED"
+      ]
+    },
+    {
+      "input": "docker.io/library/mongo@sha256:8d1a75c5e7db2bfd540025732bb1845c79c20b803a7dbb7b1cd2c6c16a5e5060",
+      "old": "PASS",
+      "new": "INCONCLUSIVE",
+      "codes": [
+        "LIBRARY_SEARCH_UNSUPPORTED"
+      ]
+    },
+    {
+      "input": "docker.io/library/mongo@sha256:409c6c0c62512e19f2b24460e17d5114ed147d555ef4b782d72c902cb816c81c",
+      "old": "PASS",
+      "new": "INCONCLUSIVE",
+      "codes": [
+        "LIBRARY_SEARCH_UNSUPPORTED"
+      ]
+    },
+    {
+      "input": "docker.io/library/mongo@sha256:e16e606f792ea89d2b4907b54e5e31eb86a7a23e27231dce3a982cc8f2d73cd2",
+      "old": "PASS",
+      "new": "INCONCLUSIVE",
+      "codes": [
+        "LIBRARY_SEARCH_UNSUPPORTED"
+      ]
+    },
+    {
+      "input": "docker.io/library/mongo@sha256:7b9242c378cf0c09f74b7c99bc42bf516ed129fdb6837fe83650bd21c8596539",
+      "old": "PASS",
+      "new": "INCONCLUSIVE",
+      "codes": [
+        "LIBRARY_SEARCH_UNSUPPORTED"
+      ]
+    }
+  ],
+  "diagnosis": "All 14 changed outcomes are official MongoDB images. Their published Dockerfile template sets glibc.pthread.rseq=0. The broad tunable guard was narrowed to the exact documented rseq enable/disable setting; unknown or CPU-affecting tunables remain inconclusive.",
+  "sources": [
+    "https://github.com/docker-library/mongo/blob/master/Dockerfile-linux.template",
+    "https://sourceware.org/glibc/manual/2.39/html_node/POSIX-Thread-Tunables.html"
+  ],
+  "integration_workflow": "https://github.com/Jothirmai/binwake/actions/runs/52414608147",
+  "integration_result": "All eight hosted jobs passed including actual signed scheduled mutation, Secret identity replacement denial, projected executable, and two-replica TLS leaf rotation."
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"fmt"
+	"strconv"
 	"strings"
 )
 
@@ -22,9 +23,11 @@ type cacheEntry struct {
 }
 
 type loaderCache struct {
-	entries map[string][]cacheEntry
-	problem string
-	cost    int64
+	entries   map[string][]cacheEntry
+	problem   string
+	cost      int64
+	bigEndian bool
+	hwcaps    []string
 }
 
 func cacheCandidate(b []byte) bool {
@@ -40,22 +43,36 @@ func inspectCache(b []byte, size int64) loaderCache {
 	if size > maxCacheSize || size != int64(len(b)) {
 		return failure("loader cache exceeds inspection limit")
 	}
-	bo := binary.LittleEndian
+	var bo binary.ByteOrder = binary.LittleEndian
+	full := b
 	if bytes.HasPrefix(b, []byte(oldCacheMagic)) {
 		if len(b) < 16 {
 			return failure("truncated compatibility cache")
 		}
-		oldCount := uint64(bo.Uint32(b[12:16]))
-		off := (16 + 12*oldCount + 7) &^ uint64(7)
-		if oldCount > maxCacheEntries || off > uint64(len(b)) {
+		found := -1
+		for _, order := range []binary.ByteOrder{binary.LittleEndian, binary.BigEndian} {
+			count := uint64(order.Uint32(b[12:16]))
+			off := (16 + 12*count + 7) &^ uint64(7)
+			if count <= maxCacheEntries && off+48 <= uint64(len(b)) && bytes.HasPrefix(b[off:], []byte(cacheMagic)) {
+				if found != -1 && found != int(off) {
+					return failure("ambiguous compatibility cache byte order")
+				}
+				found = int(off)
+			}
+		}
+		if found < 0 {
 			return failure("invalid compatibility cache table")
 		}
-		b = b[off:]
+		b = b[found:]
 	}
 	if len(b) < 48 || !bytes.HasPrefix(b, []byte(cacheMagic)) {
 		return failure("unsupported glibc cache format")
 	}
-	if b[28]&3 != 0 && b[28]&3 != 2 {
+	switch b[28] & 3 {
+	case 0, 2:
+	case 3:
+		bo = binary.BigEndian
+	default:
 		return failure("unsupported glibc cache byte order")
 	}
 	count := uint64(bo.Uint32(b[20:24]))
@@ -76,7 +93,40 @@ func inspectCache(b []byte, size int64) loaderCache {
 		}
 		return string(b[i : i+uint64(end)]), nil
 	}
-	out := loaderCache{entries: map[string][]cacheEntry{}, cost: 128}
+	out := loaderCache{entries: map[string][]cacheEntry{}, cost: 128, bigEndian: bo == binary.BigEndian}
+	// Modern glibc extension offsets are file-relative, with names in
+	// the cache string table. Unknown/invalid extensions fail closed.
+	ext := uint64(bo.Uint32(b[32:36]))
+	if ext != 0 {
+		if ext%4 != 0 || ext+8 > uint64(len(full)) || bo.Uint32(full[ext:]) != uint32(3936625012) {
+			return failure("invalid cache extension directory")
+		}
+		n := uint64(bo.Uint32(full[ext+4:]))
+		if n > 32 || ext+8+n*16 > uint64(len(full)) {
+			return failure("invalid cache extension count")
+		}
+		for i := uint64(0); i < n; i++ {
+			desc := full[ext+8+i*16:]
+			tag, flags := bo.Uint32(desc), bo.Uint32(desc[4:])
+			off, size := uint64(bo.Uint32(desc[8:])), uint64(bo.Uint32(desc[12:]))
+			if off > uint64(len(full)) || size > uint64(len(full))-off || flags != 0 {
+				return failure("invalid cache extension section")
+			}
+			if tag != 1 {
+				continue
+			}
+			if len(out.hwcaps) != 0 || off%4 != 0 || size == 0 || size%4 != 0 || size/4 > 64 {
+				return failure("invalid glibc hwcaps extension")
+			}
+			for j := uint64(0); j < size; j += 4 {
+				name, e := get(bo.Uint32(full[off+j:]))
+				if e != nil {
+					return failure("invalid hwcaps name offset")
+				}
+				out.hwcaps = append(out.hwcaps, name)
+			}
+		}
+	}
 	var last string
 	for i := uint64(0); i < count; i++ {
 		p := b[48+i*24 : 48+(i+1)*24]
@@ -150,18 +200,43 @@ func cacheCompare(a, b string) (int, bool) {
 	return len(a) - len(b), true
 }
 
+func parseKernel(s string) uint32 {
+	xs := strings.Split(s, ".")
+	if len(xs) != 3 {
+		return 0
+	}
+	var n uint32
+	for i, x := range xs {
+		v, e := strconv.ParseUint(x, 10, 8)
+		if e != nil || i == 0 && v == 0 {
+			return 0
+		}
+		n = n<<8 | uint32(v)
+	}
+	return n
+}
 func (c *loaderCache) lookup(arch, name string) (string, string) {
+	return c.lookupTarget(arch, name, Options{}, 0, false)
+}
+func (c *loaderCache) lookupTarget(arch, name string, o Options, abiFlags uint32, modern bool) (string, string) {
 	if c == nil {
 		return "", "loader cache metadata unavailable"
 	}
 	if c.problem != "" {
 		return "", c.problem
 	}
-	want := uint32(0x303)
-	if arch == "arm64" {
-		want = 0xa03
+	if c.bigEndian != (arch == "s390x") {
+		return "", "cache byte order differs from image"
+	}
+	want := map[string]uint32{"amd64": 0x303, "arm64": 0xa03, "ppc64le": 0x503, "s390x": 0x403, "riscv64": 0x1003}[arch]
+	if arch == "riscv64" && abiFlags&6 == 0 {
+		want = 0xf03
+	}
+	if want == 0 {
+		return "", "unsupported cache ABI"
 	}
 	selected := ""
+	rank := 0
 	for _, e := range c.entries[name] {
 		// Generic/legacy flags can change selection across loader versions.
 		if e.flags == 1 || e.flags == 3 {
@@ -170,11 +245,42 @@ func (c *loaderCache) lookup(arch, name string) (string, string) {
 		if e.flags != want {
 			continue
 		}
-		if e.hwcap != 0 || e.osversion != 0 {
-			return "", "cache entry depends on CPU capability or kernel version"
+		if e.osversion != 0 && (parseKernel(o.TargetKernel) == 0 || parseKernel(o.TargetKernel) < e.osversion) {
+			return "", "cache entry requires verified target kernel version"
 		}
-		if selected == "" {
+		level := 1
+		if e.hwcap != 0 {
+			if arch != "amd64" || o.AMD64Level == 0 || !modern || e.hwcap>>32 != 1<<30 {
+				return "", "cache entry has unmodeled CPU/ISA capability"
+			}
+			index := uint32(e.hwcap)
+			if uint64(index) >= uint64(len(c.hwcaps)) {
+				return "", "cache hwcap extension index unavailable"
+			}
+			name := c.hwcaps[index]
+			switch name {
+			case "x86-64-v2":
+				level = 2
+			case "x86-64-v3":
+				level = 3
+			case "x86-64-v4":
+				level = 4
+			default:
+				return "", "unmodeled cache hwcap name"
+			}
+			if !strings.Contains(e.file, "/glibc-hwcaps/"+name+"/") {
+				return "", "cache hwcap path does not match extension"
+			}
+			if level > o.AMD64Level {
+				continue
+			}
+		}
+		if selected == "" || level > rank {
 			selected = e.file
+			rank = level
+		}
+		if level == rank && selected != e.file && level > 1 {
+			return "", "ambiguous cache hwcap candidates"
 		}
 	}
 	return selected, ""

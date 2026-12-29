@@ -468,7 +468,7 @@ func TestConservativeResults(t *testing.T) {
 		fs.nodes["/d"] = &node{kind: tar.TypeDir}
 		fs.nodes["/d/x"] = &node{kind: tar.TypeReg}
 		fs.workLeft = 1
-		if err := fs.remove("/d", true); err == nil {
+		if err := fs.remove("/d", true, ""); err == nil {
 			t.Fatal("unbounded metadata removal")
 		}
 	})

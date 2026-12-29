@@ -23,14 +23,27 @@ type dependencyResolver struct {
 	root                     string
 	defaultDirs              []string
 	edges                    int
+	abiFlags                 uint32
+	modernHWCaps             bool
+}
+
+// glibc.pthread.rseq enables/disables restartable-sequence registration;
+// it does not change search paths or selected ELF dependencies. Keep the
+// allowlist exact; arbitrary CPU, loader, unknown or combined settings
+// remain inconclusive. Runtime RSEQ behavior is not a static guarantee.
+func knownLoaderNeutralTunables(v string) bool {
+	return v == "" || v == "glibc.pthread.rseq=0" || v == "glibc.pthread.rseq=1"
 }
 
 func (f *filesystem) checkDependencies(config *v1.ConfigFile, arch, wd string, r *Result) *failure {
+	if !supportedELFABI(arch) {
+		return issue(Unknown, "LIBRARY_ARCH_UNSUPPORTED", "Deep loader/ABI validation is not implemented for this architecture", "")
+	}
 	env := map[string]string{}
 	for _, entry := range config.Config.Env {
 		k, v, ok := strings.Cut(entry, "=")
 		if ok {
-			if old, found := env[k]; found && old != v && strings.HasPrefix(k, "LD_") {
+			if old, found := env[k]; found && old != v && (strings.HasPrefix(k, "LD_") || k == "GLIBC_TUNABLES") {
 				return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "Conflicting loader environment variables", "")
 			}
 			env[k] = v
@@ -50,11 +63,19 @@ func (f *filesystem) checkDependencies(config *v1.ConfigFile, arch, wd string, r
 			}
 			return issue(Unknown, "LIBRARY_METADATA_INCOMPLETE", msg, step.Path)
 		}
+		if f.options.ABI {
+			if fail := checkCPU(n.abi, f.options, step.Path); fail != nil {
+				return fail
+			}
+		}
 		if n.exe.interpreter == "" && len(n.dyn.needed) == 0 {
+			if f.options.ABI && n.dyn.object.dynamic && len(n.abi.imports) > 0 {
+				return issue(Unknown, "ABI_LOADER_UNSUPPORTED", "Dynamic object without modeled loader has required symbols", step.Path)
+			}
 			continue
 		}
 		d := dependencyResolver{fs: f, r: r, arch: arch, wd: wd, env: env,
-			origin: path.Dir(step.Path), loaded: map[string]string{}, visited: map[string]bool{}, objects: map[string]dependencyObject{}, root: step.Path}
+			origin: path.Dir(step.Path), loaded: map[string]string{}, visited: map[string]bool{}, objects: map[string]dependencyObject{}, root: step.Path, abiFlags: n.dyn.object.flags}
 		switch path.Base(n.exe.interpreter) {
 		case "ld-linux-x86-64.so.2":
 			if arch == "amd64" {
@@ -63,6 +84,34 @@ func (f *filesystem) checkDependencies(config *v1.ConfigFile, arch, wd string, r
 		case "ld-linux-aarch64.so.1":
 			if arch == "arm64" {
 				d.loader = "glibc"
+			}
+		case "ld-linux-riscv64-lp64d.so.1":
+			if arch == "riscv64" && d.abiFlags&6 == 4 {
+				d.loader = "glibc"
+			}
+		case "ld-linux-riscv64-lp64.so.1":
+			if arch == "riscv64" && d.abiFlags&6 == 0 {
+				d.loader = "glibc"
+			}
+		case "ld64.so.2":
+			if arch == "ppc64le" && d.abiFlags == 2 {
+				d.loader = "glibc"
+			}
+		case "ld64.so.1":
+			if arch == "s390x" {
+				d.loader = "glibc"
+			}
+		case "ld-musl-riscv64.so.1":
+			if arch == "riscv64" && d.abiFlags&6 == 4 {
+				d.loader = "musl"
+			}
+		case "ld-musl-powerpc64le.so.1":
+			if arch == "ppc64le" {
+				d.loader = "musl"
+			}
+		case "ld-musl-s390x.so.1":
+			if arch == "s390x" {
+				d.loader = "musl"
 			}
 		case "ld-musl-x86_64.so.1":
 			if arch == "amd64" {
@@ -76,8 +125,11 @@ func (f *filesystem) checkDependencies(config *v1.ConfigFile, arch, wd string, r
 		if d.loader == "" {
 			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "Unrecognized dynamic loader; cannot model its library search", step.Path)
 		}
-		if n.mode&06000 != 0 || n.secureExec || env["LD_PRELOAD"] != "" || env["LD_AUDIT"] != "" {
-			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "Secure-execution mode, LD_PRELOAD or LD_AUDIT can change dependency resolution", step.Path)
+		if n.layer == "external-context" && strings.Contains(env["LD_LIBRARY_PATH"], "$") {
+			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "Projected ELF physical origin is not modeled", step.Path)
+		}
+		if n.mode&06000 != 0 || n.secureExec || env["LD_PRELOAD"] != "" || env["LD_AUDIT"] != "" || !knownLoaderNeutralTunables(env["GLIBC_TUNABLES"]) || env["LD_HWCAP_MASK"] != "" {
+			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "Secure-execution mode, preload/audit or loader tunables can change dependency resolution", step.Path)
 		}
 		if d.loader == "glibc" && f.exists("/etc/ld.so.preload") {
 			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "System preload configuration is not modeled", "/etc/ld.so.preload")
@@ -86,7 +138,15 @@ func (f *filesystem) checkDependencies(config *v1.ConfigFile, arch, wd string, r
 		if err != nil || ln == nil || ln.dyn == nil || ln.dyn.problem != "" {
 			return issue(Unknown, "LIBRARY_METADATA_INCOMPLETE", "Loader dependency metadata unavailable", n.exe.interpreter)
 		}
+		if arch == "riscv64" && ln.dyn.object.flags&6 != d.abiFlags&6 {
+			return issue(Unknown, "LIBRARY_ABI_MISMATCH", "RISC-V floating-point ABI differs from loader", lp)
+		}
 		d.defaultDirs = ln.dyn.defaultDirs
+		for version := range ln.dyn.versions {
+			if version == "GLIBC_2.33" || version == "GLIBC_2.34" || version == "GLIBC_2.35" || version == "GLIBC_2.36" || version == "GLIBC_2.37" || version == "GLIBC_2.38" || version == "GLIBC_2.39" {
+				d.modernHWCaps = true
+			}
+		}
 		d.loaded[path.Base(n.exe.interpreter)] = lp
 		d.loaded[n.exe.interpreter] = lp
 		if d.loader == "musl" && ln.dyn.object.dynamic {
@@ -172,8 +232,8 @@ func (d *dependencyResolver) walk(root string, n *node, loader string, ln *node)
 			if req.weak {
 				continue
 			}
-			if d.loader != "glibc" {
-				return issue(Unknown, "LIBRARY_VERSION_UNSUPPORTED", "GNU version requirements under non-glibc loader are not modeled", p)
+			if d.loader != "glibc" && (d.loader != "musl" || !d.fs.options.ABI) {
+				return issue(Unknown, "LIBRARY_VERSION_UNSUPPORTED", "Versioned musl lookups require ABI validation", p)
 			}
 			provider := d.loaded[req.provider]
 			if provider == "" {
@@ -190,6 +250,9 @@ func (d *dependencyResolver) walk(root string, n *node, loader string, ln *node)
 				return fail
 			}
 		}
+	}
+	if d.fs.options.ABI {
+		return d.checkABI(order)
 	}
 	return nil
 }
@@ -244,7 +307,7 @@ func (d *dependencyResolver) find(parent string, info *dynamicInfo, name string)
 		x, n, err := d.fs.resolve(p, false)
 		if err != nil {
 			if errors.Is(err, errMissing) || errors.Is(err, errNotDir) || errors.Is(err, errLoop) {
-				return "", nil, issue(Fail, "LIBRARY_MISSING", "Explicit DT_NEEDED path cannot be opened: "+name, parent)
+				return "", nil, d.fs.withRemoval(issue(Fail, "LIBRARY_MISSING", "Explicit DT_NEEDED path cannot be opened: "+name, parent), p, x)
 			}
 			return unknown("Explicit dependency path could not be resolved")
 		}
@@ -323,36 +386,45 @@ func (d *dependencyResolver) find(parent string, info *dynamicInfo, name string)
 	}
 	try := func(search []string) (string, *node, *failure) {
 		for _, dir := range search {
-			if d.fs.spend(1) != nil {
-				return "", nil, issue(Unknown, "LIBRARY_GRAPH_LIMIT", "Dependency lookup budget exhausted", parent)
-			}
+			candidates := []string{}
 			if d.loader == "glibc" {
-				for _, hw := range []string{"glibc-hwcaps", "tls", "haswell", "x86_64", "avx512_1", "aarch64"} {
+				for _, hw := range []string{"tls", "haswell", "x86_64", "avx512_1", "aarch64"} {
 					if d.fs.exists(dir + "/" + hw) {
-						return unknown("glibc hardware-capability search is not modeled")
+						return unknown("legacy glibc hardware-capability search is not modeled")
+					}
+				}
+				if d.fs.exists(dir + "/glibc-hwcaps") {
+					if d.arch != "amd64" || !d.modernHWCaps || d.fs.options.AMD64Level == 0 {
+						return unknown("glibc hardware-capability search requires a recognized loader and declared CPU target")
+					}
+					for level := d.fs.options.AMD64Level; level >= 2; level-- {
+						candidates = append(candidates, fmt.Sprintf("%s/glibc-hwcaps/x86-64-v%d", dir, level))
 					}
 				}
 			}
-			x, dep, err := d.fs.resolve(dir+"/"+name, false)
-			if errors.Is(err, errMissing) || errors.Is(err, errNotDir) {
-				continue
-			}
-			if err != nil {
-				return unknown("Library search path could not be resolved")
-			}
-			if fail := d.validate(x, dep); fail != nil {
-				// A loader may skip an incompatible candidate and continue to
-				// another directory. Do not assert a definite failure here.
-				return "", nil, issue(Unknown, "LIBRARY_CANDIDATE_INCOMPATIBLE", fail.finding.Message, x)
-			}
-			// A symlinked object's origin may differ from its lookup directory.
-			if strings.Contains(dep.dyn.runpath, "$") || strings.Contains(dep.dyn.rpath, "$") {
-				dirResolved, _, err := d.fs.resolve(dir, false)
-				if err != nil || dirResolved != path.Dir(x) {
-					return unknown("RUNPATH origin of a symlinked dependency is ambiguous")
+			candidates = append(candidates, dir)
+			for _, candidate := range candidates {
+				if d.fs.spend(1) != nil {
+					return "", nil, issue(Unknown, "LIBRARY_GRAPH_LIMIT", "Dependency lookup budget exhausted", parent)
 				}
+				x, dep, err := d.fs.resolve(candidate+"/"+name, false)
+				if errors.Is(err, errMissing) || errors.Is(err, errNotDir) {
+					continue
+				}
+				if err != nil {
+					return unknown("Library search path could not be resolved")
+				}
+				if fail := d.validate(x, dep); fail != nil {
+					return "", nil, issue(Unknown, "LIBRARY_CANDIDATE_INCOMPATIBLE", fail.finding.Message, x)
+				}
+				if strings.Contains(dep.dyn.runpath, "$") || strings.Contains(dep.dyn.rpath, "$") {
+					dirResolved, _, err := d.fs.resolve(candidate, false)
+					if err != nil || dirResolved != path.Dir(x) {
+						return unknown("RUNPATH origin of a symlinked dependency is ambiguous")
+					}
+				}
+				return x, dep, nil
 			}
-			return x, dep, nil
 		}
 		return "", nil, nil
 	}
@@ -364,7 +436,7 @@ func (d *dependencyResolver) find(parent string, info *dynamicInfo, name string)
 		if err != nil || cacheNode == nil {
 			return unknown("Cannot resolve glibc cache")
 		}
-		cached, problem := cacheNode.cache.lookup(d.arch, name)
+		cached, problem := cacheNode.cache.lookupTarget(d.arch, name, d.fs.options, d.abiFlags, d.modernHWCaps)
 		if problem != "" {
 			return unknown(problem)
 		}
@@ -387,8 +459,15 @@ func (d *dependencyResolver) find(parent string, info *dynamicInfo, name string)
 	}
 	if d.loader == "musl" {
 		machine := "x86_64"
-		if d.arch == "arm64" {
+		switch d.arch {
+		case "arm64":
 			machine = "aarch64"
+		case "riscv64":
+			machine = "riscv64"
+		case "ppc64le":
+			machine = "powerpc64le"
+		case "s390x":
+			machine = "s390x"
 		}
 		system := []string{"/lib", "/usr/local/lib", "/usr/lib"}
 		conf := "/etc/ld-musl-" + machine + ".path"
@@ -443,6 +522,9 @@ func (d *dependencyResolver) validate(p string, n *node) *failure {
 	}
 	if n.dyn.problem != "" {
 		return issue(Unknown, "LIBRARY_METADATA_INCOMPLETE", n.dyn.problem, p)
+	}
+	if d.arch == "riscv64" && obj.flags&6 != d.abiFlags&6 {
+		return issue(Unknown, "LIBRARY_ABI_MISMATCH", "RISC-V floating-point ABI differs from executable", p)
 	}
 	if obj.objectType != 3 || !obj.dynamic {
 		return issue(Fail, "LIBRARY_FORMAT", "Dependency is not an ELF dynamic shared object", p)

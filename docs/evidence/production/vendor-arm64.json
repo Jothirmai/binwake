@@ -1,0 +1,39 @@
+{
+  "method": "read-only static inspection; no independent runtime oracle for public images; tags resolved during scan",
+  "platform": "linux/arm64",
+  "attempted": 2,
+  "distinct_resolved_references": 2,
+  "outcomes": {
+    "PASS": 2,
+    "FAIL": 0,
+    "INCONCLUSIVE": 0
+  },
+  "cases": [
+    {
+      "input": "docker.io/hashicorp/consul:1.20",
+      "pinned": "docker.io/hashicorp/consul@sha256:200471c74bc0965cd20c81eacc31a209873d5d9e599fe637ceb856b0cbbc518d",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/arm64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 16.591
+    },
+    {
+      "input": "docker.io/hashicorp/vault:1.18",
+      "pinned": "docker.io/hashicorp/vault@sha256:750bb37c1638fa194ab37053a81618c61bb0491ddec6fccac87c07a8e6cd8166",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/arm64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 19.654
+    }
+  ]
+}
