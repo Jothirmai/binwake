@@ -14,6 +14,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 )
 
 const maxManifestSize = 16 << 20
@@ -36,7 +37,7 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 	if layoutDir != "" {
 		label = "oci-layout:" + layoutDir
 	}
-	r := Report{SchemaVersion: 1, Image: label, Results: []Result{}, CommandOverride: o.Command}
+	r := Report{SchemaVersion: 1, Image: label, Results: []Result{}, CommandOverride: o.Command, TargetProfileHash: o.TargetProfileHash, TargetKernel: o.TargetKernel}
 	// Hash semantic check options; execution strategy/cache do not affect policy.
 	policy := o
 	policy.Cache = nil
@@ -90,6 +91,9 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 		}
 		if o.ShellDelegation {
 			r.Checks = append(r.Checks, "shell-delegation")
+			if o.ShellAnalysis {
+				r.Checks = append(r.Checks, "bounded-shell-analysis")
+			}
 		}
 		if o.RequirePlatforms != "" {
 			r.Checks = append(r.Checks, "required-platforms")
@@ -249,7 +253,13 @@ func (s *scanner) index(idx v1.ImageIndex, digest v1.Hash, size int64, depth int
 			return
 		}
 		p := platformName(d.Platform)
-		if d.Annotations["vnd.docker.reference.type"] == "attestation-manifest" || d.ArtifactType != "" {
+		// OCI permits artifactType to equal the image config media type.
+		// Never skip a descriptor claiming a real platform solely on a label:
+		// dispatch validates its digest-bound config and native startup.
+		runtimeType := types.MediaType(d.ArtifactType).IsConfig()
+		artifact := d.Annotations["vnd.docker.reference.type"] == "attestation-manifest" ||
+			(d.ArtifactType != "" && !runtimeType)
+		if artifact && !runtimeType && (d.Platform == nil || p == "unknown/unknown" || p == "/") {
 			s.add(result(p, d.Digest.String(), Skipped, "NON_RUNTIME_ARTIFACT", "Explicitly identified non-runtime artifact."))
 			continue
 		}
@@ -374,7 +384,7 @@ func (s *scanner) image(img v1.Image, digest v1.Hash, size int64, expected *v1.P
 		s.add(result(p, d, Skipped, "PLATFORM_OUT_OF_SCOPE", "Platform or CPU variant outside selected native Linux AMD64/ARM64 scope."))
 		return
 	}
-	r := Result{Platform: p, Digest: d, Status: Unknown, Findings: []Finding{}}
+	r := Result{Platform: p, Digest: d, ConfigDigest: m.Config.Digest.String(), Status: Unknown, Findings: []Finding{}}
 	if expected != nil && expected.Variant != "" && cfg.Variant != "" && expected.Variant != cfg.Variant {
 		s.add(result(p, d, Unknown, "VARIANT_MISMATCH", "Index and config CPU variants differ."))
 		return

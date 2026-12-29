@@ -37,6 +37,7 @@ type scanPolicy struct {
 	Scope                    string                   `json:"scope"`
 	ArchiveStrict            bool                     `json:"strict_archive_architecture"`
 	Permissions              bool                     `json:"permissions"`
+	ShellAnalysis            bool                     `json:"shell_analysis"`
 	ShellDelegation          bool                     `json:"shell_delegation"`
 	MaxCompressed            int64                    `json:"max_compressed"`
 	MaxUncompressed          int64                    `json:"max_uncompressed"`
@@ -80,7 +81,8 @@ func loadScanPolicy(path string) (binwake.Options, error) {
 	o.Scope = p.Scope
 	o.ArchiveStrict = p.ArchiveStrict
 	o.Permissions = p.Permissions
-	o.ShellDelegation = p.ShellDelegation
+	o.ShellDelegation = p.ShellDelegation || p.ShellAnalysis
+	o.ShellAnalysis = p.ShellAnalysis
 	o.MaxCompressed = p.MaxCompressed
 	o.MaxUncompressed = p.MaxUncompressed
 	o.MaxEntries = p.MaxEntries

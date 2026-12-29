@@ -8,6 +8,7 @@ import (
 
 const (
 	dynamicPrefixLimit int64 = 16 << 20
+	maxDynamicPrefix   int64 = 128 << 20
 	maxDynamicEntries        = 4096
 	maxNeeded                = 256
 	maxDynamicText           = 64 << 10

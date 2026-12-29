@@ -571,13 +571,13 @@ func (f *filesystem) checkPermissions(cfg *v1.ConfigFile, wd string, r *Result) 
 			continue
 		}
 		bit := int64(1)
-		if s.Role == "shared library" || s.Role == "plugin ELF" || s.Role == "plugin shared library" || s.Format == "script" {
+		if s.Role == "shared library" || s.Role == "preloaded library" || s.Role == "plugin ELF" || s.Role == "plugin shared library" || s.Format == "script" {
 			bit = 4
 		}
 		if x := check(s.Path, bit); x != nil {
 			return x
 		}
-		if s.Format == "script" {
+		if s.Format == "script" && s.Role != "shell script argument" {
 			if x := check(s.Path, 1); x != nil {
 				return x
 			}

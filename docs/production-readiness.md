@@ -3,7 +3,7 @@
 The static scanner remains daemonless. Native runtime verification is a separate,
 explicit opt-in operation for **trusted, locally pulled** images. No static
 result guarantees arbitrary instructions, dynamic loading or application
-initialization. These features are included in v2.0.0; additional checks remain opt-in.
+initialization. The foundation was released in v2.0.0; v2.1.0 adds the context-bound runtime evidence and bounded startup analysis described below. Additional checks remain opt-in.
 
 ## Exact deployment admission
 
@@ -96,6 +96,112 @@ health mode tests its declared Docker health check. Cleanup removes anonymous vo
 failure or OOM is inconclusive, not a successful boot. The optional augmented
 passing report has a separate runtime-policy hash and check name; it is not
 evidence of full Kubernetes runtime behavior or every application code path.
+
+## Resolving inconclusive startup evidence
+
+Use these optional stages in order. They expand the available evidence, not
+the definition of a passing static report.
+
+1. `check --dependencies --shell-analysis` enables bounded POSIX/Bash AST
+   analysis in addition to literal delegation. Known argv and explicitly
+   declared environment values may select a branch. It supports quoted
+   parameters, literal string predicates, assignments, export, bounded
+   for-loops and absolute in-image shell sources. It stops at a deterministic
+   external exec. No shell is executed; external prelude commands, dynamic
+   expansions, pipelines, redirections, missing environment, and unsupported
+   semantics remain inconclusive. Source is limited to 64 KiB, 1,024 lines,
+   1,024 evaluation steps, 32 loop iterations and eight source levels.
+2. On the actual intended native Linux host, run
+   `binwake target-profile > target.json`. Use it with `--dependencies
+   --target-profile target.json` to bind the kernel version, platform and
+   profile digest into the report/policy. Do not substitute CI measurements for
+   production nodes. This is an operator-supplied observation, not a signed
+   host identity or a CPU feature inventory. Repeat for each materially
+   different target.
+3. For a dynamic image wrapper, first retain an independent passing default
+   image startup report (`core.json`) and the matching extended report
+   (`deep.json`, which may be INCONCLUSIVE but not FAIL). Explicitly pull the
+   trusted digest on the matching native disposable runner. Example:
+
+   ```sh
+   printf '%s\n' '{"schema_version":1,"args":["--version"]}' > profile.json
+   binwake runtime --trusted-image --image "$IMAGE_AT_DIGEST" \
+     --platform linux/amd64 --report core.json --unresolved-report deep.json \
+     --profile profile.json --mode exit --expect-exit 0 --timeout 30s
+   ```
+
+   Profile args replace CMD, not Entrypoint. The daemon's platform, image
+   digest, entrypoint and observed kernel must match the supplied evidence.
+   Omit args to test the unchanged default process. Optional environment
+   names (not values) can be declared in `environment`; values must already
+   exist in the invoking environment and require `--profile-key` pointing
+   to an operator-protected 32-byte file. They are HMAC-bound without values
+   in the report or command arguments. Loader/shell injection variables and
+   PATH overrides are rejected. The original isolation rules stay in effect.
+   A version command proves only that path executed, not default boot.
+4. For a workload requiring network, credentials, hardware or volumes,
+   use an authorized staging deployment instead of weakening isolation.
+   Scan its API-defaulted PodSpec with `check --deployment pod.json
+   --container app --dependencies --shell-analysis`, then retrieve actual
+   Pod and matching Node JSON from the staged cluster:
+
+   ```sh
+   kubectl get pod "$POD" -o json > observed-pod.json
+   kubectl get node "$NODE" -o json > observed-node.json
+   binwake observe --pod observed-pod.json --node observed-node.json \
+     --report deep.json --container app --mode ready
+   ```
+
+   Use `--mode exit --expect-exit 0` for an intentional terminating job.
+   Pod/Node snapshots must establish the exact static contract, native
+   platform, compatible kernel, actual repository-qualified child manifest
+   digest, container ID, no restarts and the selected observed state.
+   Scheduler-added nodeName is excluded from the contract comparison;
+   all other PodSpec mutations require fresh evidence. When the static report
+   binds immutable external resources, use fresh Kubernetes object JSON
+   with `--context-file` and the same protected 32-byte `--context-key`.
+   The namespace, object UID, contents and original HMAC binding must match.
+   Do not export Secret snapshots, HMAC keys, or full runtime inspection
+   containing environment values to logs or CI artifacts. Scratch
+   `emptyDir` mounts are allowed with the immutable resource binding, but
+   their contents are not modeled: the static result remains INCONCLUSIVE.
+   Bound mounted resources additionally require actual runtime mount metadata:
+   the declared destination and read-only mode must match exactly. This checks
+   the mounting contract, not the bytes currently stored in a writable volume.
+
+   For runtimes whose Pod imageID names the multi-architecture index rather
+   than the actual child, collect a bounded content-addressed manifest graph:
+
+   ```sh
+   binwake manifest-proof --image "$IMAGE_AT_DIGEST" > manifests.json
+   # On the authorized node, fetch the exact Pod container ID (not an image tag).
+   # Preserve just status identity/labels/state/timestamps; never capture env.
+   crictl inspect "$CONTAINER_ID" | jq '{status:(.status|{id,image,imageRef,imageId,labels,state,startedAt,finishedAt,exitCode,mounts:(.mounts|map({containerPath,readonly}))})}' > runtime.json
+   binwake observe --pod observed-pod.json --node observed-node.json \
+     --report deep.json --container app --mode exit --expect-exit 0 \
+     --runtime-kind containerd --runtime-file runtime.json --manifest-proof manifests.json
+   ```
+
+   The scanner records the verified image config digest. Observation verifies
+   the exact running-container ID, Pod UID, name and namespace, native runtime
+   identity, state and timestamps; the manifest graph must prove that this
+   config identifies **one** child of the verified root. Missing siblings,
+   duplicate config identities, inconsistent image refs and altered snapshots
+   fail closed. A bare config digest without independent root/child manifest
+   provenance is still inconclusive. CRI-O uses the same CRI shape
+   (`--runtime-kind cri-o`); Docker uses a single-container inspect JSON array
+   (`--runtime-kind docker`) containing only ID, image, Config.Image,
+   Kubernetes identity labels, State, and Mounts (Destination and RW). Do not save full Docker or CRI
+   inspection output containing secrets. Runtime-specific versions that
+   omit the required identity remain inconclusive. The snapshots are trusted
+   operator inputs, not signed runtime attestations. Observation does not
+   authenticate the API, schedule a Pod or authorize admission.
+
+Profile and deployment observations are separate JSON evidence. A successful
+observation does not upgrade INCONCLUSIVE to static PASS, override a confirmed
+static FAIL, or authorize admission. No production-wide reliability claim
+follows from a sampled test. Report static status, tested profile, observed
+runtime status and remaining unknowns separately.
 
 ## ABI and CPU
 
