@@ -128,12 +128,33 @@ func (f *filesystem) check(config *v1.ConfigFile, arch, override string, r *Resu
 	if err == nil {
 		err = f.follow(p, n, arch, wd, envPath, explicitPATH, "startup", r, map[string]bool{}, 0)
 	}
-	if err == nil && f.shellDelegation && shellName(cmd) && override == "" && len(args) > 0 {
-		if len(args) < 2 || args[0] != "-c" {
-			err = issue(Unknown, "SHELL_DELEGATION_UNSUPPORTED", "Only literal shell -c commands and shebang scripts are modeled", p)
-		} else {
+	if err == nil && f.shellDelegation && shellName(cmd) && override == "" {
+		switch {
+		case f.shellEnvUnsafe:
+			err = issue(Unknown, "SHELL_DELEGATION_UNSUPPORTED", "Shell startup environment may inject behavior", p)
+		case len(args) == 0:
+			// No additional fixed image command to inspect.
+		case len(args) >= 2 && args[0] == "-c":
 			err = f.followShell(literalShell(args[1]), p, arch, wd, envPath, explicitPATH, r, map[string]bool{p: true}, 0)
+		case !strings.HasPrefix(args[0], "-"):
+			err = f.followShellArgument(args[0], p, arch, wd, envPath, explicitPATH, r)
+		default:
+			err = issue(Unknown, "SHELL_DELEGATION_UNSUPPORTED", "Unsupported shell invocation options", p)
 		}
+	}
+	// Even when a wrapper is dynamic, validate dependencies of the already
+	// established interpreter chain. Never turn an unsupported body into PASS.
+	shellIncomplete := err != nil && err.status == Unknown && err.finding.Code == "SHELL_DELEGATION_UNSUPPORTED"
+	if shellIncomplete && f.dependencies {
+		r.Findings = append(r.Findings, err.finding)
+		if dep := f.checkDependencies(config, arch, wd, r); dep != nil {
+			r.Status = dep.status
+			r.Findings = append(r.Findings, dep.finding)
+		} else {
+			r.Status = Unknown
+			r.Findings = append(r.Findings, Finding{Code: "KNOWN_CHAIN_DEPENDENCIES_MATCH", Message: "Dependencies of the statically established startup chain passed; dynamic shell behavior remains unverified. Supply a literal --command for a separate workload check."})
+		}
+		return
 	}
 	if err != nil {
 		r.Status = err.status

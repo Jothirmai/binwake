@@ -27,6 +27,7 @@ type node struct {
 	muslPath      string
 	muslPathKnown bool
 	shell         *shellPlan
+	shellArg      *shellPlan
 }
 type layerEntry struct {
 	name             string

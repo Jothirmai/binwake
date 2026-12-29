@@ -430,21 +430,28 @@ reserved native machine flags are checked within this scope.
 
 Examples of confirmed failures are missing explicit library paths, a wrong
 architecture explicit shared object and absent non-weak GNU version definitions
-on a versioned provider. Deep checks additionally handle RISC-V, PPC64LE ELFv2 and big-endian s390x within their modeled ABI scope. Supported modern x86-64 glibc hardware-capability selection requires an explicitly declared target CPU level; kernel-dependent cache entries require `--target-kernel`. Unsupported cache formats, legacy hardware-capability selection, ambiguous symlink origins, custom loader
+on a versioned provider. Deep checks additionally handle RISC-V, PPC64LE ELFv2 and big-endian s390x within their modeled ABI scope. Supported modern x86-64 glibc hardware-capability selection requires an explicitly declared target CPU level; legacy kernel-dependent cache entries require a declared deployment `--target-kernel` (never inferred from the CI runner); the recognized glibc 2.36+ loader profile no longer uses cache OS-version filtering. Unsupported cache formats, legacy hardware-capability selection, ambiguous symlink origins, custom loader
 layouts, unversioned providers, unsupported dynamic tokens, secure execution
-and preloading/auditing are INCONCLUSIVE where they prevent a reliable check.
+and unsupported preload/audit configuration are INCONCLUSIVE where they prevent a reliable check. Literal absolute glibc `LD_PRELOAD` paths are checked as additional dependency roots (up to 16), including their transitive dependencies; runtime symbol interposition and preload under the ABI-binding profile remain outside scope.
 No claim is made about exact runtime symbol binding, arbitrary `dlopen`,
 CPU-specific instruction execution, or runtime environment overrides.
 
 ### Shell delegation and platform policy
 
-With `--shell-delegation`, a recognized shell shebang or literal `sh -c`
-startup command can delegate to a fixed executable. The bounded grammar accepts
-one unconditional `exec` command, optional `set -e` / `set -eu`, whole-line
-comments, simple literal arguments and optional final `"$@"` forwarding.
-It never expands variables, executes statements, follows shell conditionals or
-evaluates arbitrary scripts. Unsupported shell bodies are INCONCLUSIVE. A shell
-invoked with a script argument rather than a shebang is outside this grammar.
+With `--shell-delegation`, a recognized shell shebang, literal `sh -c`
+startup command, or explicit shell script operand (such as `bash /app/run.sh`)
+can delegate to a fixed executable. The bounded grammar accepts one unconditional
+`exec` or path-qualified external command, an argument-free literal shell,
+optional `set -e` / `set -eu`, whole-line comments, simple literal arguments and
+optional final `"$@"` forwarding when the command target is fixed.
+Explicit script operands are checked for existence and read permissions instead
+of execute permissions. They must have recognized shell metadata or a `.sh`
+suffix. It never expands variables, executes statements, follows shell
+conditionals or evaluates arbitrary scripts. Unsupported shell bodies remain
+INCONCLUSIVE; with dependency checks enabled, the already-established native
+chain is still checked and reported separately. Use an absolute `--command`
+for a separate validation of a known workload executable, not as evidence that
+a dynamic wrapper will actually execute it.
 
 With `--require-platforms`, an explicitly required selected native platform
 must be inspected. A confirmed absent platform fails with
@@ -454,7 +461,7 @@ The existing JSON schema is additive: `checks`, `required_platforms`,
 
 ### Resource bounds and evidence
 
-Per ELF, the retained prefix is bounded to 16 MiB, dynamic entries to 4,096,
+Per ELF, the normal retained prefix is bounded to 16 MiB and adaptively extends up to 128 MiB only when metadata is outside the retained prefix. Dynamic entries are bounded to 4,096,
 needed names to 256, GNU version auxiliary records to 2,048, and string contents
 to 64 KiB. Glibc cache input is capped at 8 MiB and 65,536 entries; decoded cache
 metadata is capped at 16 MiB. Each image has a 64 MiB metadata budget, and each

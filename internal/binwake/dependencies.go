@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"strconv"
 	"strings"
 
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -25,12 +26,23 @@ type dependencyResolver struct {
 	edges                    int
 	abiFlags                 uint32
 	modernHWCaps             bool
+	cacheIgnoresOSVersion    bool
 }
 
 // glibc.pthread.rseq enables/disables restartable-sequence registration;
 // it does not change search paths or selected ELF dependencies. Keep the
 // allowlist exact; arbitrary CPU, loader, unknown or combined settings
 // remain inconclusive. Runtime RSEQ behavior is not a static guarantee.
+func glibcVersionAtLeast(v string, minor int) bool {
+	suffix, ok := strings.CutPrefix(v, "GLIBC_2.")
+	if !ok {
+		return false
+	}
+	// Only canonical version definitions, not GLIBC_PRIVATE or malformed text.
+	n, err := strconv.Atoi(suffix)
+	return err == nil && strconv.Itoa(n) == suffix && n >= minor
+}
+
 func knownLoaderNeutralTunables(v string) bool {
 	return v == "" || v == "glibc.pthread.rseq=0" || v == "glibc.pthread.rseq=1"
 }
@@ -128,8 +140,11 @@ func (f *filesystem) checkDependencies(config *v1.ConfigFile, arch, wd string, r
 		if n.layer == "external-context" && strings.Contains(env["LD_LIBRARY_PATH"], "$") {
 			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "Projected ELF physical origin is not modeled", step.Path)
 		}
-		if n.mode&06000 != 0 || n.secureExec || env["LD_PRELOAD"] != "" || env["LD_AUDIT"] != "" || !knownLoaderNeutralTunables(env["GLIBC_TUNABLES"]) || env["LD_HWCAP_MASK"] != "" {
-			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "Secure-execution mode, preload/audit or loader tunables can change dependency resolution", step.Path)
+		if n.mode&06000 != 0 || n.secureExec || env["LD_AUDIT"] != "" || !knownLoaderNeutralTunables(env["GLIBC_TUNABLES"]) || env["LD_HWCAP_MASK"] != "" || env["LD_ASSUME_KERNEL"] != "" {
+			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "Secure-execution mode, loader audit or tunables can change dependency resolution", step.Path)
+		}
+		if env["LD_PRELOAD"] != "" && (d.loader != "glibc" || f.options.ABI) {
+			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "Preload interposition is outside this loader or ABI validation profile", step.Path)
 		}
 		if d.loader == "glibc" && f.exists("/etc/ld.so.preload") {
 			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "System preload configuration is not modeled", "/etc/ld.so.preload")
@@ -142,9 +157,17 @@ func (f *filesystem) checkDependencies(config *v1.ConfigFile, arch, wd string, r
 			return issue(Unknown, "LIBRARY_ABI_MISMATCH", "RISC-V floating-point ABI differs from loader", lp)
 		}
 		d.defaultDirs = ln.dyn.defaultDirs
-		for version := range ln.dyn.versions {
-			if version == "GLIBC_2.33" || version == "GLIBC_2.34" || version == "GLIBC_2.35" || version == "GLIBC_2.36" || version == "GLIBC_2.37" || version == "GLIBC_2.38" || version == "GLIBC_2.39" {
-				d.modernHWCaps = true
+		if d.loader == "glibc" {
+			for version := range ln.dyn.versions {
+				if glibcVersionAtLeast(version, 33) {
+					d.modernHWCaps = true
+				}
+				// glibc 2.36 removed kernel-version filtering in dl-cache.
+				// Versioned loader metadata is the same conservative profile
+				// recognition used for hardware caps; never use the host kernel.
+				if glibcVersionAtLeast(version, 36) {
+					d.cacheIgnoresOSVersion = true
+				}
 			}
 		}
 		d.loaded[path.Base(n.exe.interpreter)] = lp
@@ -183,6 +206,46 @@ func (d *dependencyResolver) walk(root string, n *node, loader string, ln *node)
 		d.objects[obj.p] = obj
 	}
 	d.visited[root], d.visited[loader] = true, true
+	// The normal glibc loader maps explicit preloads before discovering
+	// DT_NEEDED objects. Record them as roots, and register their SONAMEs
+	// before dependency lookup. Invalid optional preloads can be ignored by
+	// glibc; report uncertainty rather than a false confirmed startup failure.
+	if raw := d.env["LD_PRELOAD"]; raw != "" {
+		preloads, problem := explicitPreloads(raw)
+		if problem != "" {
+			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", problem, root)
+		}
+		for _, name := range preloads {
+			p, dep, fail := d.find(root, n.dyn, name)
+			if fail != nil {
+				return issue(Unknown, "LIBRARY_PRELOAD_UNVERIFIED", "Explicit preload could not be validated: "+fail.finding.Message, name)
+			}
+			if dep.dyn.object.interpreter != "" {
+				return issue(Unknown, "LIBRARY_PRELOAD_UNVERIFIED", "Preload declares a program interpreter rather than a standalone shared object", name)
+			}
+			if p == root || p == loader {
+				return issue(Unknown, "LIBRARY_PRELOAD_UNVERIFIED", "Preload aliases the main executable or loader", name)
+			}
+			for _, alias := range []string{name, dep.dyn.soname} {
+				if alias == "" {
+					continue
+				}
+				if old := d.loaded[alias]; old != "" && old != p {
+					return issue(Unknown, "LIBRARY_PRELOAD_UNVERIFIED", "Conflicting preload library identity", name)
+				}
+				d.loaded[alias] = p
+			}
+			d.addEdge(root, name, p, dep)
+			d.r.Chain[len(d.r.Chain)-1].Role = "preloaded library"
+			if !d.visited[p] {
+				d.visited[p] = true
+				obj := dependencyObject{p, dep, root}
+				d.objects[p] = obj
+				queue = append(queue, obj)
+				order = append(order, p)
+			}
+		}
+	}
 	for len(queue) != 0 {
 		obj := queue[0]
 		queue = queue[1:]
@@ -255,6 +318,24 @@ func (d *dependencyResolver) walk(root string, n *node, loader string, ln *node)
 		return d.checkABI(order)
 	}
 	return nil
+}
+
+// Only glibc's absolute literal preload paths are modeled. Dynamic tokens,
+// relative names, and oversized lists remain inconclusive.
+func explicitPreloads(raw string) ([]string, string) {
+	if len(raw) > 4096 || strings.ContainsAny(raw, "$\\\x00\r\n\t") {
+		return nil, "LD_PRELOAD has dynamic tokens, control bytes or exceeds the inspection limit"
+	}
+	names := strings.FieldsFunc(raw, func(r rune) bool { return r == ' ' || r == ':' })
+	if len(names) == 0 || len(names) > 16 {
+		return nil, "LD_PRELOAD list is empty or exceeds the inspection limit"
+	}
+	for _, name := range names {
+		if !strings.HasPrefix(name, "/") || strings.ContainsAny(name, "\x00\"'") {
+			return nil, "Only literal absolute LD_PRELOAD paths are modeled"
+		}
+	}
+	return names, ""
 }
 
 func (d *dependencyResolver) addEdge(parent, name, p string, dep *node) {
@@ -436,7 +517,7 @@ func (d *dependencyResolver) find(parent string, info *dynamicInfo, name string)
 		if err != nil || cacheNode == nil {
 			return unknown("Cannot resolve glibc cache")
 		}
-		cached, problem := cacheNode.cache.lookupTarget(d.arch, name, d.fs.options, d.abiFlags, d.modernHWCaps)
+		cached, problem := cacheNode.cache.lookupTargetProfile(d.arch, name, d.fs.options, d.abiFlags, d.modernHWCaps, d.cacheIgnoresOSVersion)
 		if problem != "" {
 			return unknown(problem)
 		}

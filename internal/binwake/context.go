@@ -459,6 +459,12 @@ func (d *Deployment) overlay(f *filesystem) *failure {
 				v := inspectShell(n.exe, content, int64(len(content)))
 				n.shell = &v
 			}
+			if f.shellDelegation {
+				n.shellArg = scriptArgumentPlan(n.exe, p, content, int64(len(content)))
+				if n.shellArg != nil {
+					metadataLeft -= int64(128 + len(n.shellArg.target) + len(n.shellArg.problem))
+				}
+			}
 			if f.dependencies && n.exe.format == "ELF" {
 				v := inspectDynamic(content, int64(len(content)))
 				// Kubelet's atomic writer projects files through timestamped

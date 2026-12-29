@@ -14,6 +14,7 @@ import (
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 )
 
 const maxManifestSize = 16 << 20
@@ -249,7 +250,13 @@ func (s *scanner) index(idx v1.ImageIndex, digest v1.Hash, size int64, depth int
 			return
 		}
 		p := platformName(d.Platform)
-		if d.Annotations["vnd.docker.reference.type"] == "attestation-manifest" || d.ArtifactType != "" {
+		// OCI permits artifactType to equal the image config media type.
+		// Never skip a descriptor claiming a real platform solely on a label:
+		// dispatch validates its digest-bound config and native startup.
+		runtimeType := types.MediaType(d.ArtifactType).IsConfig()
+		artifact := d.Annotations["vnd.docker.reference.type"] == "attestation-manifest" ||
+			(d.ArtifactType != "" && !runtimeType)
+		if artifact && !runtimeType && (d.Platform == nil || p == "unknown/unknown" || p == "/") {
 			s.add(result(p, d.Digest.String(), Skipped, "NON_RUNTIME_ARTIFACT", "Explicitly identified non-runtime artifact."))
 			continue
 		}

@@ -219,6 +219,9 @@ func (c *loaderCache) lookup(arch, name string) (string, string) {
 	return c.lookupTarget(arch, name, Options{}, 0, false)
 }
 func (c *loaderCache) lookupTarget(arch, name string, o Options, abiFlags uint32, modern bool) (string, string) {
+	return c.lookupTargetProfile(arch, name, o, abiFlags, modern, false)
+}
+func (c *loaderCache) lookupTargetProfile(arch, name string, o Options, abiFlags uint32, modern, ignoresOSVersion bool) (string, string) {
 	if c == nil {
 		return "", "loader cache metadata unavailable"
 	}
@@ -245,8 +248,8 @@ func (c *loaderCache) lookupTarget(arch, name string, o Options, abiFlags uint32
 		if e.flags != want {
 			continue
 		}
-		if e.osversion != 0 && (parseKernel(o.TargetKernel) == 0 || parseKernel(o.TargetKernel) < e.osversion) {
-			return "", "cache entry requires verified target kernel version"
+		if !ignoresOSVersion && e.osversion != 0 && (parseKernel(o.TargetKernel) == 0 || parseKernel(o.TargetKernel) < e.osversion) {
+			return "", fmt.Sprintf("cache entry for %s requires target kernel >= %d.%d.%d; declare the deployment kernel with --target-kernel (not the CI runner kernel)", name, e.osversion>>16, e.osversion>>8&255, e.osversion&255)
 		}
 		level := 1
 		if e.hwcap != 0 {

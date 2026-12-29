@@ -36,6 +36,20 @@ func checkDigest(want v1.Hash, data []byte) error {
 	return nil
 }
 
+// Only retry errors that may result from an insufficient retained prefix.
+func retryELFPrefix(problems ...string) bool {
+	for _, p := range problems {
+		if strings.Contains(p, "bounded ELF prefix") ||
+			strings.Contains(p, "retained ELF prefix") ||
+			strings.Contains(p, "inspection prefix") ||
+			strings.Contains(p, "exceeds inspection limit") ||
+			p == "truncated version table" {
+			return true
+		}
+	}
+	return false
+}
+
 func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.Hash, maxRaw int64, maxEntries int, metadataLeft *int64, dependencies, shellDelegation bool, o Options) (entries []layerEntry, rawBytes int64, err error) {
 	if desc.Size < 0 || desc.Digest.Algorithm != "sha256" || diff.Algorithm != "sha256" {
 		return nil, 0, fmt.Errorf("unsupported layer descriptor or digest")
@@ -150,6 +164,12 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 				*metadataLeft -= int64(128 + len(plan.target) + len(plan.problem))
 				n.shell = &plan
 			}
+			if shellDelegation {
+				if plan := scriptArgumentPlan(n.exe, name, head, h.Size); plan != nil {
+					*metadataLeft -= int64(128 + len(plan.target) + len(plan.problem))
+					n.shellArg = plan
+				}
+			}
 			if dependencies && cacheCandidate(head) {
 				end := min(h.Size, maxCacheSize)
 				if end > int64(len(head)) {
@@ -173,26 +193,50 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 			}
 			if dependencies && n.exe.format == "ELF" {
 				object := elfObjectHeader(head, h.Size, false)
-				if (o.ABI || object.dynamic || object.uncertain) && h.Size > int64(len(head)) {
-					// Keep only one bounded ELF prefix in memory at a time.
-					end := min(h.Size, dynamicPrefixLimit)
-					extra := make([]byte, int(end)-len(head))
-					if _, e = io.ReadFull(tr, extra); e != nil {
+				// Read more only when the parsed metadata needs it. Preserve
+				// the existing fast prefix and hard cap, including for malformed
+				// inputs. Each read stays inside the layer's raw byte budget.
+				extend := func(end int64) error {
+					if end <= int64(len(head)) {
+						return nil
+					}
+					next := make([]byte, int(end))
+					copy(next, head)
+					if _, err := io.ReadFull(tr, next[len(head):]); err != nil {
+						return err
+					}
+					head = next
+					return nil
+				}
+				if o.ABI || object.dynamic || object.uncertain {
+					if e = extend(min(h.Size, dynamicPrefixLimit)); e != nil {
 						return nil, 0, e
 					}
-					head = append(head, extra...)
+				}
+				var info dynamicInfo
+				var abi abiInfo
+				for {
+					info = inspectDynamic(head, h.Size)
+					if o.ABI {
+						abi = inspectABI(head, h.Size, info)
+					}
+					if int64(len(head)) >= min(h.Size, maxDynamicPrefix) ||
+						!retryELFPrefix(info.problem, abi.problem) {
+						break
+					}
+					if e = extend(min(h.Size, maxDynamicPrefix, int64(len(head))*2)); e != nil {
+						return nil, 0, e
+					}
 				}
 				n.exe = inspectHeader(head, h.Size)
-				info := inspectDynamic(head, h.Size)
 				*metadataLeft -= info.cost()
 				if *metadataLeft < 0 {
 					return nil, 0, fmt.Errorf("ELF dependency metadata budget exceeded")
 				}
 				n.dyn = &info
 				if o.ABI {
-					a := inspectABI(head, h.Size, info)
-					n.abi = &a
-					*metadataLeft -= a.cost()
+					n.abi = &abi
+					*metadataLeft -= abi.cost()
 					if *metadataLeft < 0 {
 						return nil, 0, fmt.Errorf("ABI metadata budget exceeded")
 					}
@@ -215,7 +259,7 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 			}
 			// Hash startup candidates to provide exact reproducible evidence.
 			// For other files, tar.Next drains the remainder without retaining it.
-			if n.exe.format != "unknown" || n.mode&0111 != 0 || hashAll {
+			if n.exe.format != "unknown" || n.mode&0111 != 0 || n.shellArg != nil || hashAll {
 				hh := sha256.New()
 				_, _ = hh.Write(head)
 				if _, e = io.Copy(hh, tr); e != nil {

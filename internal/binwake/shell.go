@@ -1,6 +1,7 @@
 package binwake
 
 import (
+	"archive/tar"
 	"path"
 	"strings"
 )
@@ -24,7 +25,7 @@ func shellInterpreter(e executable) bool {
 	return shellName(e.interpreter) || (path.Clean(e.interpreter) == "/usr/bin/env" || path.Clean(e.interpreter) == "/bin/env") && shellName(e.argument)
 }
 
-// Accept only a single unconditional literal exec statement (besides blank
+// Accept only a single unconditional literal external command (besides blank
 // lines and whole-line comments). This is not a shell interpreter: expansion,
 // assignments, quotes, redirection, compound commands and substitutions are
 // never evaluated. Arguments are bounded literals and do not select a shell.
@@ -55,11 +56,22 @@ func literalShell(body string) shellPlan {
 		}
 		tokens = fields
 	}
-	if len(tokens) < 2 || tokens[0] != "exec" || len(tokens) > 128 || strings.HasPrefix(tokens[1], "-") {
-		return bad("Expected one literal exec command")
+	if len(tokens) == 0 || len(tokens) > 128 {
+		return bad("Expected one literal external command")
+	}
+	if tokens[0] == "exec" {
+		tokens = tokens[1:]
+	} else if !strings.Contains(tokens[0], "/") && !shellName(tokens[0]) {
+		// Unqualified shell builtins, functions and reserved words cannot
+		// safely be interpreted as executable filenames.
+		return bad("Expected literal exec, path-qualified command or argument-free shell")
+	}
+	if len(tokens) == 0 || strings.HasPrefix(tokens[0], "-") ||
+		strings.Contains(strings.SplitN(tokens[0], "/", 2)[0], "=") {
+		return bad("Expected one literal external command")
 	}
 	for i, token := range tokens {
-		if i == len(tokens)-1 && i > 1 && token == `"$@"` {
+		if i == len(tokens)-1 && i > 0 && token == `"$@"` {
 			continue
 		}
 		if len(token) > 4096 {
@@ -71,10 +83,10 @@ func literalShell(body string) shellPlan {
 			}
 		}
 	}
-	if shellName(tokens[1]) {
-		return bad("Nested shell invocation is outside scope")
+	if shellName(tokens[0]) && len(tokens) != 1 {
+		return bad("Nested shell arguments are outside literal delegation scope")
 	}
-	return shellPlan{target: tokens[1]}
+	return shellPlan{target: tokens[0]}
 }
 
 func inspectShell(e executable, b []byte, size int64) shellPlan {
@@ -91,6 +103,50 @@ func inspectShell(e executable, b []byte, size int64) shellPlan {
 	return literalShell(body)
 }
 
+// Explicit shell script arguments are read as text, not executed by the
+// kernel. A .sh file without a shebang is supported too; the bounded grammar
+// remains identical and no script is ever run.
+func scriptArgumentPlan(e executable, name string, b []byte, size int64) *shellPlan {
+	if !shellInterpreter(e) && (e.format != "unknown" || !strings.HasSuffix(name, ".sh")) {
+		return nil
+	}
+	if size > int64(len(b)) {
+		v := shellPlan{problem: "Shell script exceeds retained prefix"}
+		return &v
+	}
+	v := literalShell(string(b))
+	return &v
+}
+
+func (f *filesystem) followShellArgument(arg, parent, arch, wd, envPath string, explicitPATH bool, r *Result) *failure {
+	if f.shellEnvUnsafe {
+		return issue(Unknown, "SHELL_DELEGATION_UNSUPPORTED", "Shell startup environment may inject behavior", parent)
+	}
+	// A script operand with no slash may be searched differently by
+	// different shells. Only a literal absolute or explicit relative path.
+	if !strings.Contains(arg, "/") || strings.HasPrefix(arg, "-") {
+		return issue(Unknown, "SHELL_DELEGATION_UNSUPPORTED", "Shell script operand is not an explicit path", parent)
+	}
+	if !strings.HasPrefix(arg, "/") {
+		arg = wd + "/" + arg
+	}
+	p, n, err := f.resolve(arg, false)
+	if err != nil {
+		return f.withRemoval(resolveError(arg, err), arg, p)
+	}
+	if n == nil || n.kind != tar.TypeReg {
+		return issue(Fail, "NOT_REGULAR", "Shell script operand is not a regular file", p)
+	}
+	if n.mode&0444 == 0 {
+		return issue(Unknown, "SHELL_DELEGATION_UNSUPPORTED", "Shell script operand has no read mode bits; runtime identity may affect access", p)
+	}
+	r.Chain = append(r.Chain, Step{Role: "shell script argument", Path: p, Format: "script", Layer: n.layer, SHA256: n.sha, RequiredBy: parent, Needed: arg})
+	if n.shellArg == nil {
+		return issue(Unknown, "SHELL_DELEGATION_UNSUPPORTED", "Shell script operand metadata unavailable", p)
+	}
+	return f.followShell(*n.shellArg, p, arch, wd, envPath, explicitPATH, r, map[string]bool{parent: true, p: true}, 1)
+}
+
 func (f *filesystem) followShell(plan shellPlan, parent, arch, wd, envPath string, explicitPATH bool, r *Result, seen map[string]bool, depth int) *failure {
 	if f.shellEnvUnsafe {
 		return issue(Unknown, "SHELL_DELEGATION_UNSUPPORTED", "Shell startup environment may inject behavior", parent)
@@ -101,6 +157,18 @@ func (f *filesystem) followShell(plan shellPlan, parent, arch, wd, envPath strin
 	p, n, fail := lookup(f, plan.target, wd, envPath, explicitPATH)
 	if fail != nil {
 		return fail
+	}
+	// A literal argument-free nested shell may resolve to the same ELF
+	// as its parent (e.g. /bin/sh is a symlink to bash). This is a new
+	// process with no fixed child command, not a recursive interpreter loop.
+	if shellName(plan.target) && n.exe.format == "ELF" && seen[p] {
+		copySeen := make(map[string]bool, len(seen))
+		for k, v := range seen {
+			if k != p {
+				copySeen[k] = v
+			}
+		}
+		seen = copySeen
 	}
 	start := len(r.Chain)
 	failure := f.follow(p, n, arch, wd, envPath, explicitPATH, "shell delegation", r, seen, depth+1)
