@@ -1,14 +1,18 @@
 # Binwake
 
-**Detect cross-architecture and native startup failures before container deployment.**
+**Catch container startup incompatibilities before deployment.**
 
-Binwake is a daemonless, read-only container startup compatibility gate for CI/CD.
-It inspects registry images and offline OCI artifacts, verifies their digests,
-and checks the native executable and interpreter chain without running target
-code. Catch architecture mismatches, missing loaders, and selected ABI or
-dependency incompatibilities before promotion to production.
+A container image can build successfully and have valid metadata, yet still
+contain an executable for the wrong CPU architecture or a missing dynamic
+loader. Binwake checks the actual executable and its startup chain against the
+image's declared platform, without executing target code or requiring a
+Docker daemon or emulator.
 
-[GitHub Marketplace](https://github.com/marketplace/actions/binwake) · [v2.0.0 downloads](https://github.com/Jothirmai/binwake/releases/tag/v2.0.0) · [Release notes](docs/releases/v2.0.0.md) · [Validation evidence](docs/validation.md)
+Binwake is an open-source, daemonless, read-only startup compatibility gate
+written in Go. It supports registry images and offline OCI artifacts and
+returns machine-readable evidence for CI/CD.
+
+[Marketplace](https://github.com/marketplace/actions/binwake) · [Download v2.0.0](https://github.com/Jothirmai/binwake/releases/tag/v2.0.0) · [Quick start](#quick-start) · [Benchmarks](#benchmark-startup-validation-on-github-actions) · [Real-world evidence](#real-world-validation) · [Release notes](docs/releases/v2.0.0.md)
 
 ## Benchmark: startup validation on GitHub Actions
 
@@ -29,11 +33,92 @@ Each comparator is paired with the Binwake measurement from its own runner.
 | 100.7 MiB | 0.233 s | 1.820 s | 0.324 s | 0.315 s |
 | 350.8 MiB | 0.758 s | 6.889 s | 0.748 s | 0.708 s |
 
-On the largest fixture, Binwake's elapsed time was **about one ninth**
-of CST's Docker-pull-plus-command-test workflow (9.09× elapsed-time ratio).
-Tare's registry-to-result workflow was slightly faster than Binwake in the
-medium and large cases. These are measurements of the configured workflows,
-not a claim of equivalent functionality or universal performance.
+**Key observations:** on the largest fixture, CST's configured Docker-pull
+and command-test workflow took **9.09× as long** as Binwake (6.889 s vs
+0.758 s). In a separate wrong-architecture trial on a 350.86 MiB synthetic
+fixture, Binwake reported `ARCH_MISMATCH` in **0.759 s**. It detected **12/12**
+injected architecture mismatches and recorded a median of **0 B** client-accounted
+writes in each primary good-image comparison. Tare was slightly faster
+than Binwake in the medium and large paired registry trials.
+
+These measurements compare configured workflows, not equivalent functionality
+or universal performance. The registry was local to the runner; public-registry
+network transfer is not represented by these timings. See [detailed benchmark
+results](#detailed-benchmark-results) for memory, disk accounting, control
+counts, warm-cache results, commands and evidence provenance.
+
+## Quick start
+
+Add this step after building and pushing your candidate image, before
+promoting its digest to deployment. The dependency and ABI checks below are
+opt-in; remove those two inputs to use the default startup check.
+
+```yaml
+- name: Check multi-platform startup before deployment
+  uses: Jothirmai/binwake@v2.0.0
+  with:
+    image: registry.example.com/team/app@${{ steps.build.outputs.digest }}
+    require-platforms: linux/amd64,linux/arm64
+    dependencies: 'true'
+    abi: 'true'
+```
+
+Pin the action to the reviewed release commit SHA for production supply-chain
+hygiene. See the [startup contract guide](docs/startup-contract.md),
+[CI integrations](docs/ci-integrations.md) and
+[competitive coverage](docs/competitive-validation.md) for policy examples and
+precise limitations. To try a pinned public image without modifying an
+existing deployment pipeline, see [the standalone trial workflow](#try-binwake-without-changing-your-release-pipeline).
+
+## Real-world validation
+
+Binwake reproduced previously reported deployment-breaking defects in three
+public container projects by inspecting immutable image manifests and their
+native startup chains.
+
+| Public issue | Declared platform | Actual ELF architecture | Evidence |
+| --- | --- | --- | --- |
+| [Calico #13183](https://github.com/projectcalico/calico/issues/13183) | linux/arm64 | amd64 (`/usr/bin/ztunnel`) | [ARCH_MISMATCH](docs/evidence/calico-issue-exact.json) |
+| [Bitnami Minideb #241](https://github.com/bitnami/minideb/issues/241) | linux/amd64 | arm64 (`/usr/bin/bash`) | [ARCH_MISMATCH](docs/evidence/minideb-bad.json) |
+| [LiteLLM #47887](https://github.com/BerriAI/litellm/issues/47887) | linux/arm64 | amd64 (`/usr/bin/busybox`, script interpreter) | [ARCH_MISMATCH](docs/evidence/litellm.json) |
+
+The pinned bad and corrected Calico and Bitnami controls were also checked
+with the v2 scanner and matched all four expected outcomes
+([v2 validation results](docs/evidence/v2/summary.json)). The exact reported
+Calico and LiteLLM reproductions above were recorded with v1.0.0; LiteLLM
+required a larger explicit inspection budget. These are verified packaging
+and startup defects, not claims of newly discovered CVEs.
+
+See [validation evidence and reproduction commands](docs/validation.md) for
+immutable digests, corrected controls, and the complete reports.
+
+## Why Binwake?
+
+| Validation question | Appropriate check |
+| --- | --- |
+| Does the image have the expected files, permissions and metadata? | Container structure and image policy tests |
+| Does the declared platform match the actual startup executable, interpreter and loader? | Binwake's static startup check |
+| Are selected shared libraries, GNU symbol versions and declared CPU requirements compatible? | Binwake's opt-in dependency and ABI checks |
+| Does the application actually start and behave correctly? | Native runtime and application smoke tests |
+| Does the image contain known vulnerabilities? | Vulnerability scanners |
+
+These are complementary checks. Binwake does not replace runtime tests or
+security scanners.
+
+### How it works
+
+```text
+Registry image / OCI artifact
+  -> Verify content digests and reconstruct the final filesystem view
+  -> Resolve the configured executable, symlinks and interpreters
+  -> Inspect ELF headers and optionally native dependencies and ABI evidence
+  -> PASS (0), FAIL (1), or INCONCLUSIVE (2)
+```
+
+Static checks are bounded and read-only. Unsupported or incomplete
+inspection does not silently establish compatibility.
+
+## Detailed benchmark results
 
 ### Resource usage: median peak RSS and accounted writes
 
@@ -192,23 +277,13 @@ The original startup check and exit codes remain the defaults. Broader checks
 are opt-in. Binwake complements native smoke tests, package SBOM tools and
 vulnerability scanners; it does not replace them.
 
-### Quick start
+### Release validation
 
-```yaml
-- name: Check multi-platform startup before deployment
-  uses: Jothirmai/binwake@v2.0.0
-  with:
-    image: registry.example.com/team/app@${{ steps.build.outputs.digest }}
-    require-platforms: linux/amd64,linux/arm64
-    dependencies: 'true'
-    abi: 'true'
-```
-
-Pin the action to the reviewed release commit SHA for production supply-chain
-hygiene. See the [startup contract guide](docs/startup-contract.md),
-[CI integrations](docs/ci-integrations.md) and
-[competitive coverage](docs/competitive-validation.md) for policy examples and
-precise limitations.
+The [v2.0.0 release notes](docs/releases/v2.0.0.md) record passing applicable
+CI and PR jobs and a corpus of 550 distinct immutable image references:
+454 PASS, 8 FAIL (required platform missing), and 88 INCONCLUSIVE.
+These are observed static outcomes, not measured runtime correctness or
+proof of adoption.
 
 ## Try Binwake without changing your release pipeline
 
