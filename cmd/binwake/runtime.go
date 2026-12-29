@@ -170,6 +170,9 @@ func runRuntime(ctx context.Context, call dockerRunner, image, platform, mode st
 		}
 	}
 	if e.Status == binwake.Pass {
+		if len(report.Checks) == 0 {
+			report.Checks = []string{"startup"}
+		}
 		report.Checks = append(report.Checks, e.Execution+"-runtime-"+mode)
 		// Explicitly bind the restricted profile and expectation to the policy.
 		// Duration is included by the caller, making this a distinct policy from

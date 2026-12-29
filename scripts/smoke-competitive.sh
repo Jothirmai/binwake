@@ -9,7 +9,8 @@ python3 "$base/scripts/smoke-registry.py" "$tmp/address" >"$tmp/registry.log" 2>
 pid=$!
 for i in {1..100}; do [[ -s "$tmp/address" ]] && break;kill -0 "$pid";sleep .05;done
 ref="$(cat "$tmp/address")"
-python3 "$base/scripts/export-fixture-oci.py" "$ref" "$tmp/image.tar"cat >"$tmp/policy.json" <<'JSON'
+python3 "$base/scripts/export-fixture-oci.py" "$ref" "$tmp/image.tar"
+cat >"$tmp/policy.json" <<'JSON'
 {"platform":"linux/amd64","assertions":[{"kind":"path-type","target":"/app","value":"file"},{"kind":"path-mode","target":"/app","value":"0755"},{"kind":"entrypoint","value":"[\"/app\"]"},{"kind":"path-absent","target":"/missing"}],"max_discarded_payload_bytes":0}
 JSON
 "$binary" check --policy-file "$tmp/policy.json" --format json --oci-archive "$tmp/image.tar" >"$tmp/report.json"

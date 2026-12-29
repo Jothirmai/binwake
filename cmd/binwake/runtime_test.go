@@ -125,7 +125,7 @@ func TestCrossPlatformRuntimeCannotClaimNative(t *testing.T) {
 		t.Fatalf("%+v", no)
 	}
 	yes := runRuntime(context.Background(), call, img, "linux/arm64", "exit", 0, r, true)
-	if !started || yes.Status != binwake.Pass || yes.Execution != "cross-platform" || yes.Report == nil || strings.Join(yes.Report.Checks, ",") != "cross-platform-runtime-exit" || yes.Report.PolicyHash == r.PolicyHash {
+	if !started || yes.Status != binwake.Pass || yes.Execution != "cross-platform" || yes.Report == nil || strings.Join(yes.Report.Checks, ",") != "startup,cross-platform-runtime-exit" || yes.Report.PolicyHash == r.PolicyHash {
 		t.Fatalf("%+v", yes)
 	}
 }
