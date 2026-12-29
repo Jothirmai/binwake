@@ -27,3 +27,17 @@ The catalog can be scanned in bounded batches, e.g. `python3 scripts/benchmark-c
 ## Limits
 
 No claim of universal application startup or arbitrary instruction safety. Unmodeled native plugin loading, glibc hardware/kernel-dependent cache selection and musl GNU version binding remain conservative. Additional architectures have header-level support only where deep ABI is not modeled. External live OIDC keyless signing and an actual production cluster rollout are not covered by local tests; the webhook currently verifies the Ed25519 evidence format.
+
+
+### Phase-four full catalog validation
+
+The build at `befde8a7e0d028f2f5edf9737c6d9caafa45c266` completed all 11
+read-only corpus shards: [workflow 52413804937](https://github.com/Jothirmai/binwake/actions/runs/52413804937).
+There are 550 unique inputs and 550 matching resolved pinned roots, with 454
+PASS, 8 FAIL (required platform absent), and 88 INCONCLUSIVE. The individual
+rows are in `phase4-round1-corpus-{1,2,3}.jsonl`; the provenance and aggregate
+are in `phase4-round1-summary.json`. The controlled native, Docker, kind,
+OIDC and extra-architecture emulated checks are independently recorded in
+[CI 52413804051](https://github.com/Jothirmai/binwake/actions/runs/52413804051).
+This is static coverage, not a runtime accuracy claim for arbitrary public
+images. Subsequent source hardening is validated separately.

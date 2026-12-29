@@ -77,6 +77,14 @@ func TestDeploymentBoundAdmission(t *testing.T) {
 	if r := EvaluateAdmission(review(pod), p, nil); !r.Response.Allowed {
 		t.Fatalf("%+v", r.Response)
 	}
+	// A failing external-resource resolver must not affect unrelated Pods.
+	noContext := AdmissionResolvers{Context: func(context.Context, *Deployment) error {
+		t.Fatal("unneeded external context resolver called")
+		return fmt.Errorf("unavailable")
+	}}
+	if !EvaluateAdmissionWithResolvers(context.Background(), review(pod), p, nil, noContext).Response.Allowed {
+		t.Fatal("unrelated context resolver outage denied Pod")
+	}
 	for _, mutated := range []string{
 		strings.Replace(pod, "$(BINARY)", "/missing", 1),
 		strings.Replace(pod, "/app", "/other", 1),
@@ -604,4 +612,44 @@ func TestProjectedArchiveScopeAndPhysicalOrigin(t *testing.T) {
 	if portableEnvName("bad-name") || !portableEnvName("BINARY_2") {
 		t.Fatal("nonportable EnvFrom name accepted")
 	}
+}
+
+func TestAdmissionContextPodWideBudget(t *testing.T) {
+	digest := shaBytes([]byte("image"))
+	containers := []map[string]any{}
+	for i := 0; i < 34; i++ {
+		containers = append(containers, map[string]any{"name": fmt.Sprintf("c%d", i), "image": "example.invalid/fixture@" + digest, "envFrom": []any{map[string]any{"configMapRef": map[string]any{"name": "config"}}}})
+	}
+	pod := map[string]any{"kind": "Pod", "metadata": map[string]any{"namespace": "trial"}, "spec": map[string]any{"nodeSelector": map[string]string{"kubernetes.io/arch": "amd64"}, "containers": containers}}
+	raw, _ := json.Marshal(pod)
+	var review AdmissionReview
+	_ = json.Unmarshal([]byte(`{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":{"uid":"test","operation":"CREATE","resource":{"version":"v1","resource":"pods"},"object":`+string(raw)+`}}`), &review)
+	p := AdmissionPolicy{Platforms: []string{"linux/amd64"}}
+	count := 0
+	resolver := AdmissionResolvers{Context: func(_ context.Context, d *Deployment) error {
+		count++
+		return d.BindContext([]json.RawMessage{json.RawMessage(`{"kind":"ConfigMap","metadata":{"name":"config","namespace":"trial","uid":"cm-1"},"immutable":true,"data":{"V":"fixture"}}`)}, nil)
+	}}
+	result := EvaluateAdmissionWithResolvers(context.Background(), review, p, nil, resolver)
+	if result.Response.Allowed || count != 32 || !strings.Contains(result.Response.Status.Message, "reference budget") {
+		t.Fatalf("unexpected budget result %d %+v", count, result.Response)
+	}
+	count = 0
+	resolver.Context = func(context.Context, *Deployment) error { count++; return nil }
+	result = EvaluateAdmissionWithResolvers(context.Background(), review, p, nil, resolver)
+	if result.Response.Allowed || count != 1 || !strings.Contains(result.Response.Status.Message, "could not be verified") {
+		t.Fatal("unbound resolver success accepted")
+	}
+	// Each object is individually small enough; the Pod aggregate is not.
+	data := map[string]string{"V": "ok"}
+	for i := 0; i < 15; i++ {
+		data[fmt.Sprintf("F%d", i)] = strings.Repeat("a", 60000)
+	}
+	obj, _ := json.Marshal(map[string]any{"kind": "ConfigMap", "metadata": map[string]string{"name": "config", "namespace": "trial", "uid": "cm-1"}, "immutable": true, "data": data})
+	resolver.Context = func(_ context.Context, d *Deployment) error { return d.BindContext([]json.RawMessage{obj}, nil) }
+	result = EvaluateAdmissionWithResolvers(context.Background(), review, p, nil, resolver)
+	if result.Response.Allowed || !strings.Contains(result.Response.Status.Message, "byte budget") {
+		t.Fatalf("aggregate context bytes not bounded: %+v", result.Response)
+	}
+
 }

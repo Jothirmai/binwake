@@ -329,16 +329,28 @@ func EvaluateAdmissionWithResolvers(ctx context.Context, review AdmissionReview,
 		if e != nil {
 			return deny("Pod launch contract could not be normalized")
 		}
+		contextRefs, contextBytes := 0, 0
 		for _, d := range ds {
 			if d.pod.NodeName != "" || d.pod.SchedulerName != "" && d.pod.SchedulerName != "default-scheduler" {
 				return deny("direct node assignment or custom scheduling is not verified")
 			}
-			if refs, e := d.ContextReferences(); e != nil || len(refs) > 0 && resolvers.Context == nil {
+			refs, e := d.ContextReferences()
+			if e != nil || len(refs) > 0 && resolvers.Context == nil {
 				return deny("external workload context is unsupported or not verified")
 			}
-			if resolvers.Context != nil {
-				if e := resolvers.Context(ctx, d); e != nil {
+			// No external resource means no cluster or context-key dependency.
+			// Bound work over the entire Pod, not independently per container.
+			if len(refs) > 0 {
+				contextRefs += len(refs)
+				if contextRefs > 32 {
+					return deny("Pod external context reference budget exceeded")
+				}
+				if e := resolvers.Context(ctx, d); e != nil || d.context == nil {
 					return deny("external workload context could not be verified")
+				}
+				contextBytes += d.context.bytes
+				if contextBytes > maxContextBytes {
+					return deny("Pod external context byte budget exceeded")
 				}
 			}
 			if d.Platform != platform {

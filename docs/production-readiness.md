@@ -200,7 +200,7 @@ object UID, namespace, immutable contents and PodSpec. For any Secret, provide
 the same protected 32-byte HMAC key to signer and webhook using `--context-key`.
 Secret-derived paths, hashes and diagnostic details are redacted from reports.
 Use namespace-scoped, read-only resource-name RBAC in the Helm chart
-(`contextResources`); no list or watch permission is needed. Re-sign after
+(`contextResources`); no list or watch permission is needed. A Pod has aggregate context reference and byte limits; no-context Pods do not rely on context-key or registry lookups. Re-sign after
 resource replacement or HMAC key rotation. Manage deletion/recreation of
 immutable objects while Pods are using them: admission is a point-in-time
 check, not a kubelet transaction. Unsupported projections, mutable data,

@@ -39,6 +39,7 @@ type boundContext struct {
 	env, envFrom map[string]string
 	mounts       []boundMount
 	sensitive    bool
+	bytes        int
 }
 type namedRef struct {
 	Name, Key string
@@ -399,6 +400,7 @@ func (d *Deployment) BindContext(objects []json.RawMessage, key []byte) error {
 		fingerprint = shaBytes(b)
 	}
 	d.Hash = shaBytes([]byte("binwake-context-v1\x00" + d.Hash + "\x00" + fingerprint))
+	binding.bytes = total
 	d.context = binding
 	return nil
 }
