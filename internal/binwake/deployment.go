@@ -31,14 +31,22 @@ type workloadEnv struct {
 	Name, Value string
 	ValueFrom   json.RawMessage
 }
+type execAction struct{ Command []string }
+type hookAction struct{ Exec *execAction }
+type workloadMount struct {
+	Name, MountPath, SubPath, SubPathExpr, MountPropagation string
+	ReadOnly                                                bool
+}
 type workloadContainer struct {
-	Name, Image, WorkingDir string
-	Command, Args           []string
-	Env                     []workloadEnv
-	EnvFrom                 []json.RawMessage
-	VolumeMounts            []struct{ MountPath string }
-	VolumeDevices           []json.RawMessage
-	SecurityContext         securityContext
+	Name, Image, WorkingDir                     string
+	Command, Args                               []string
+	Env                                         []workloadEnv
+	EnvFrom                                     []json.RawMessage
+	VolumeMounts                                []workloadMount
+	StartupProbe, LivenessProbe, ReadinessProbe *hookAction
+	Lifecycle                                   *struct{ PostStart, PreStop *hookAction }
+	VolumeDevices                               []json.RawMessage
+	SecurityContext                             securityContext
 }
 type podSpec struct {
 	NodeName, SchedulerName                         string
@@ -48,6 +56,7 @@ type podSpec struct {
 	SecurityContext                                 securityContext
 	RuntimeClassName                                string
 	Affinity                                        json.RawMessage
+	Volumes                                         []json.RawMessage
 }
 type podTemplate struct{ Spec podSpec }
 type workload struct {
@@ -66,6 +75,8 @@ type workload struct {
 type Deployment struct {
 	Hash, Platform string
 	Name, Role     string
+	Namespace      string
+	context        *boundContext
 	image          string
 	pod            podSpec
 	container      workloadContainer
@@ -262,10 +273,10 @@ func (d *Deployment) apply(cfg *v1.ConfigFile, platform, root string) *failure {
 	if p.NodeName != "" || p.SchedulerName != "" && p.SchedulerName != "default-scheduler" || p.OS.Name != "" && p.OS.Name != "linux" {
 		return unknown("Direct node assignment, custom scheduling or non-Linux Pod OS is not verified")
 	}
-	if len(c.EnvFrom) > 0 || p.RuntimeClassName != "" || len(p.Affinity) > 0 && !bytes.Equal(p.Affinity, []byte("null")) {
+	if (len(c.EnvFrom) > 0 && d.context == nil) || p.RuntimeClassName != "" || len(p.Affinity) > 0 && !bytes.Equal(p.Affinity, []byte("null")) {
 		return unknown("envFrom, runtime class or affinity require external workload context")
 	}
-	if len(c.VolumeMounts) > 0 || len(c.VolumeDevices) > 0 {
+	if len(c.VolumeDevices) > 0 || len(c.VolumeMounts) > 0 && d.context == nil {
 		for _, m := range c.VolumeMounts {
 			if m.MountPath == "" || !strings.HasPrefix(m.MountPath, "/") {
 				return unknown("Invalid or unresolved mount path")
@@ -301,11 +312,38 @@ func (d *Deployment) apply(cfg *v1.ConfigFile, platform, root string) *failure {
 	// from services, ConfigMaps and Secrets are not guessed; unresolved references
 	// are inconclusive. Image ENV is not the kubelet substitution environment.
 	values := map[string]string{}
+	if d.context != nil {
+		for k, v := range d.context.envFrom {
+			values[k] = v
+			old := cfg.Config.Env[:0]
+			for _, entry := range cfg.Config.Env {
+				if !strings.HasPrefix(entry, k+"=") {
+					old = append(old, entry)
+				}
+			}
+			cfg.Config.Env = append(old, k+"="+v)
+		}
+	}
+	explicit := map[string]bool{}
 	for _, v := range c.Env {
-		if _, duplicate := values[v.Name]; duplicate || v.Name == "" || strings.ContainsAny(v.Name, "=\x00") || len(v.ValueFrom) > 0 && !bytes.Equal(v.ValueFrom, []byte("null")) {
+		if explicit[v.Name] || v.Name == "" || strings.ContainsAny(v.Name, "=\x00") {
 			return unknown("Duplicate, invalid or external workload environment value")
 		}
-		value, err := expandKubeValue(v.Value, values)
+		explicit[v.Name] = true
+		var value string
+		var err error
+		if len(v.ValueFrom) > 0 && !bytes.Equal(v.ValueFrom, []byte("null")) {
+			if d.context == nil {
+				return unknown("External workload environment value is not verified")
+			}
+			var ok bool
+			value, ok = d.context.env[v.Name]
+			if !ok {
+				return unknown("External workload environment value is not verified")
+			}
+		} else {
+			value, err = expandKubeValue(v.Value, values)
+		}
 		if err != nil {
 			return unknown("Unresolved workload environment expansion")
 		}

@@ -161,7 +161,7 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 				*metadataLeft -= cache.cost
 				n.cache = &cache
 			}
-			if dependencies && (path.Base(name) == "ld-musl-x86_64.path" || path.Base(name) == "ld-musl-aarch64.path") && h.Size <= 4096 {
+			if dependencies && (path.Base(name) == "ld-musl-x86_64.path" || path.Base(name) == "ld-musl-aarch64.path" || path.Base(name) == "ld-musl-riscv64.path" || path.Base(name) == "ld-musl-powerpc64le.path" || path.Base(name) == "ld-musl-s390x.path") && h.Size <= 4096 {
 				n.muslPath = string(head)
 				n.muslPathKnown = true
 				*metadataLeft -= int64(len(head)) + 64

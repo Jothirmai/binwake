@@ -15,9 +15,7 @@ Use the actual API-defaulted Pod (server-side dry-run before enforcement)
 when preparing evidence. A mutation to command, arguments, image, environment,
 mounts, identity, sidecars or other spec fields changes the contract.
 Literal environment substitutions from earlier explicit env entries and
-`$$` escaping are modeled. Secret/ConfigMap references, arbitrary volumes,
-service-derived variables, direct node assignment, custom schedulers and
-unmodeled runtime policies remain inconclusive. Do not copy secret values into
+`$$` escaping are modeled. Immutable Secret/ConfigMap references and full-volume projected mounts are supported with an independently bound snapshot. Arbitrary/mutable volumes, service-derived variables, direct node assignment, custom schedulers and unmodeled runtime policies remain inconclusive. Do not copy secret values into
 reports. Disable service-account token mounts when they are not needed for the
 verified fixture. A changed/defaulted spec requires fresh evidence; the gate
 does not silently accept a different deployment.
@@ -28,9 +26,7 @@ verify each container's selected platform, protected policy hash, and
 `deployment-context,pod-spec-contract,launch-permissions` checks.
 For mixed architecture deployments configure `platform_policies` mapping
 platform to its expected semantic policy hash. A platform selector is required.
-Direct node assignment, custom scheduling and later assigned node names
-are not verified by this strict gate; do not broadly enable UPDATE enforcement
-until the cluster's scheduling and mutation lifecycle has been evaluated.
+Direct node assignment on CREATE and custom scheduling remain unsupported. Scheduled metadata-only UPDATE is permitted when the complete old/new PodSpec and identity are unchanged. Changed scheduled specs require the optional trusted node API lookup and fresh contract evidence.
 
 ## Evidence lifecycle
 
@@ -44,8 +40,7 @@ policies. The operator-protected admission policy can contain:
   (prefixed `sha256:`) to base64 raw public key bytes. The optional `--key`
   PEM is an additional trusted key.
 - `revoked_keys`: key fingerprints; `revoked_evidence`: SHA-256 of exact
-  signed envelope payload bytes. Remove expired/revoked local entries during
-  rotation. Keep private keys out of policy and reports.
+  signed envelope payload bytes. Expired/revoked local entries deny their own contracts but no longer disable independent valid contracts; remove them during normal rotation. Keep private keys out of policy and reports.
 - `max_age_seconds` (deployment default 86400), `allowed_versions` and
   `registry_repositories` (exact canonical allowlisted registry repository
   names). Unknown or mismatched evidence denies.
@@ -79,9 +74,7 @@ binwake verify-cosign --image "$IMAGE_AT_DIGEST" --identity "$EXPECTED_IDENTITY"
 
 The verifier delegates signature/certificate/transparency verification to the
 operator-installed Cosign, then enforces the statement policy itself.
-The native webhook currently consumes its Ed25519 referrer format, not
-Cosign bundles directly. Keyless verification requires a live OIDC/registry
-integration test; the CLI parsing/statement policy can be tested offline.
+The webhook also supports exact keyless identity/issuer with an approved registry repository, using an explicit trusted Cosign path. It revalidates the verified statement against the current policy, freshness and payload revocation list; a bounded 30-second positive cache reduces repeated verification. The GitHub OIDC integration job performs real signing and verification against a disposable local registry.
 
 ## Optional native runtime evidence
 
@@ -96,10 +89,10 @@ The Docker daemon must match the selected platform. The test requires matching
 single-platform, versioned, passing image-only static evidence and an immutable
 local image digest. No automatic pull, host mount, privileged execution or
 application log capture. The isolated container has no network, a read-only
-root filesystem, dropped capabilities, no-new-privileges and bounded process,
+root filesystem, no image-declared or unexpected writable volume mounts, dropped capabilities, no-new-privileges and bounded process,
 memory and CPU resources. Run on a disposable dedicated runner; containers are
 not a perfect isolation boundary. Exit mode tests the default image process;
-health mode tests its declared Docker health check. A timeout, environment
+health mode tests its declared Docker health check. Cleanup removes anonymous volumes. A timeout, environment
 failure or OOM is inconclusive, not a successful boot. The optional augmented
 passing report has a separate runtime-policy hash and check name; it is not
 evidence of full Kubernetes runtime behavior or every application code path.
@@ -193,3 +186,57 @@ runtime-policy hash), `runtime_mode` (exit or health) and optional
 image-only report envelope). Registry-native referrers can supply the
 runtime evidence too. The webhook checks both contracts; native runtime
 evidence alone never authorizes a mutated Pod.
+
+
+## Immutable external context and executable hooks
+
+Use a trusted API snapshot of the exact immutable ConfigMaps and Secrets:
+```sh
+kubectl -n trial get configmap startup-config -o json > context.json
+binwake check --abi --deployment defaulted-pod.json --container app --context-file context.json --format json "$IMAGE_AT_DIGEST"
+```
+A Kubernetes List snapshot can contain multiple resources. Bindings include the
+object UID, namespace, immutable contents and PodSpec. For any Secret, provide
+the same protected 32-byte HMAC key to signer and webhook using `--context-key`.
+Secret-derived paths, hashes and diagnostic details are redacted from reports.
+Use namespace-scoped, read-only resource-name RBAC in the Helm chart
+(`contextResources`); no list or watch permission is needed. Re-sign after
+resource replacement or HMAC key rotation. Manage deletion/recreation of
+immutable objects while Pods are using them: admission is a point-in-time
+check, not a kubelet transaction. Unsupported projections, mutable data,
+subPath, mount overlap and fsGroup ownership changes fail closed.
+
+Executable startup/readiness/liveness probes and postStart/preStop hooks are
+statically checked as separate launch chains. Their exit behavior, HTTP/TCP/gRPC
+service readiness and application semantics need independent runtime tests.
+
+## Operations and additional targets
+
+The chart has two replicas by default, a rolling strategy, disruption budget
+and soft hostname spreading. Enable optional scheduled-node verification
+explicitly. `/metrics` exposes low-cardinality outcomes and durations;
+`/readyz` checks trusted policy and TLS replacement readiness. TLS leaf
+certificates reload from projected files; the existing valid pair remains
+usable during an invalid replacement until expiration. Rotate the CA bundle
+separately using overlapping trust roots. Configure `requestTimeoutSeconds`
+and `maxInflight` within enforced bounds. For keyless mode, use
+`deploy/Dockerfile.admission-keyless` with independently verified native
+executables, `cosignPath: /cosign`, and an appropriate request timeout.
+The operator must keep the Cosign binary, trust material and registry
+credentials protected.
+
+Deep ELF inspection now recognizes little-endian RISC-V double/soft-float,
+PPC64LE ELFv2, and big-endian s390x baseline ABI, including GNU symbol
+versions and relocation metadata. Unsupported ABI variants remain
+inconclusive. The controlled cross-compiler/QEMU job is an independent
+emulated oracle, not native hardware certification. `--target-kernel`
+binds a declared kernel version to the scan policy, and known modern
+x86-64 glibc cache HWCAPS entries can be selected with `--amd64-level`.
+Unknown hardware capabilities, custom loader paths, arbitrary ISA
+extensions and unmodeled musl version semantics remain inconclusive.
+
+The real-image corpus workflow scans all 550 pinned catalog references in
+11 independently checkpointed shards. It records unavailable images,
+coverage, PASS/FAIL/INCONCLUSIVE and exact scanner binary SHA-256; it does
+not infer accuracy from catalog counts or execute arbitrary public images.
+Use controlled native/emulated fixtures for differential accuracy.

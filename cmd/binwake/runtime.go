@@ -90,6 +90,13 @@ func runNative(ctx context.Context, call dockerRunner, image, platform, mode str
 	if !matched {
 		return unknown("local image digest does not match static evidence")
 	}
+	// Docker automatically creates writable anonymous volumes for image
+	// VOLUME declarations even with --read-only. Reject before create.
+	p, err = call(ctx, "image", "inspect", "--format", "{{json .Config.Volumes}}", "--", image)
+	var volumes map[string]any
+	if err != nil || json.Unmarshal(p, &volumes) != nil || len(volumes) > 0 {
+		return unknown("image declares writable volumes or volume metadata is unavailable")
+	}
 	var rnd [16]byte
 	if _, err = rand.Read(rnd[:]); err != nil {
 		return unknown("runtime identifier unavailable")
@@ -99,11 +106,18 @@ func runNative(ctx context.Context, call dockerRunner, image, platform, mode str
 	defer func() {
 		cleanup, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, _ = call(cleanup, "rm", "-f", name)
+		_, _ = call(cleanup, "rm", "-f", "-v", name)
 	}()
 	_, err = call(ctx, "create", "--name", name, "--pull=never", "--platform", platform, "--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--pids-limit=128", "--memory=512m", "--cpus=1", "--log-driver=none", "--no-healthcheck="+fmt.Sprint(mode != "health"), "--", image)
 	if err != nil {
 		return unknown("isolated runtime container could not be created")
+	}
+	// Validate the created container mounts as a second independent guard.
+	// A trusted image/daemon may still inject volume or bind configuration.
+	p, err = call(ctx, "inspect", "--format", "{{json .Mounts}}", name)
+	var mounts []json.RawMessage
+	if err != nil || json.Unmarshal(p, &mounts) != nil || len(mounts) > 0 {
+		return unknown("runtime container has unexpected mounts")
 	}
 	_, err = call(ctx, "start", name)
 	if err != nil {
@@ -151,7 +165,7 @@ func runNative(ctx context.Context, call dockerRunner, image, platform, mode str
 		// Explicitly bind the restricted profile and expectation to the policy.
 		// Duration is included by the caller, making this a distinct policy from
 		// purely static inspection. No claim is made about a live Kubernetes Pod.
-		binding := fmt.Sprintf("binwake-native-v1\x00%s\x00%s\x00%d", report.PolicyHash, mode, expected)
+		binding := fmt.Sprintf("binwake-native-v2\x00%s\x00%s\x00%d", report.PolicyHash, mode, expected)
 		report.PolicyHash = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(binding)))
 		e.Report = &report
 	}

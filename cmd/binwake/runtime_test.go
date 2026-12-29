@@ -21,6 +21,9 @@ func TestRuntimeControlledState(t *testing.T) {
 			case "info":
 				return []byte("linux/x86_64"), nil
 			case "image":
+				if strings.Contains(strings.Join(args, " "), "Config.Volumes") {
+					return []byte("null"), nil
+				}
 				if strings.Contains(strings.Join(args, " "), "RepoDigests") {
 					return []byte(`["registry.invalid/x@` + digest + `"]`), nil
 				}
@@ -28,9 +31,12 @@ func TestRuntimeControlledState(t *testing.T) {
 			case "create", "start":
 				return nil, nil
 			case "inspect":
+				if strings.Contains(strings.Join(args, " "), ".Mounts") {
+					return []byte("[]"), nil
+				}
 				return []byte(test.state), nil
 			case "rm":
-				cleanup = true
+				cleanup = strings.Contains(strings.Join(args, " "), "-v")
 				return nil, nil
 			}
 			return nil, errors.New("unexpected call")
@@ -38,6 +44,47 @@ func TestRuntimeControlledState(t *testing.T) {
 		out := runNative(context.Background(), call, "registry.invalid/x@"+digest, "linux/amd64", "exit", 0, r)
 		if out.Status != test.want || !cleanup || out.Status == binwake.Pass && out.Report == nil {
 			t.Fatalf("%+v cleanup=%v", out, cleanup)
+		}
+	}
+}
+
+func TestRuntimeVolumeGuard(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	for _, declared := range []bool{true, false} {
+		created, started, cleaned := false, false, false
+		call := func(_ context.Context, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			switch args[0] {
+			case "info":
+				return []byte("linux/amd64"), nil
+			case "image":
+				if strings.Contains(joined, "RepoDigests") {
+					return []byte(`["registry.invalid/x@` + digest + `"]`), nil
+				}
+				if strings.Contains(joined, "Config.Volumes") {
+					if declared {
+						return []byte(`{"/data":{}}`), nil
+					}
+					return []byte("null"), nil
+				}
+				return []byte("linux/amd64"), nil
+			case "create":
+				created = true
+				return nil, nil
+			case "inspect":
+				return []byte(`[{"Type":"volume","Destination":"/data"}]`), nil
+			case "start":
+				started = true
+				return nil, nil
+			case "rm":
+				cleaned = strings.Contains(joined, "-v")
+				return nil, nil
+			}
+			return nil, errors.New("unexpected call")
+		}
+		result := runNative(context.Background(), call, "registry.invalid/x@"+digest, "linux/amd64", "exit", 0, binwake.Report{RootDigest: digest, PolicyHash: digest})
+		if result.Status != binwake.Unknown || started || declared && created || !declared && (!created || !cleaned) {
+			t.Fatalf("unsafe volume behavior: %+v", result)
 		}
 	}
 }

@@ -116,7 +116,7 @@ func VerifyReport(env Envelope, key ed25519.PublicKey, p VerificationPolicy) (St
 // It must never be used as a substitute for verifying its signature.
 func VerifyStatement(s Statement, p VerificationPolicy) (Statement, error) {
 	r := s.Predicate.Report
-	if s.Type != "https://in-toto.io/Statement/v1" || s.PredicateType != PredicateType || len(s.Subject) != 1 || !validDigest(r.RootDigest) || s.Subject[0].Digest["sha256"] != r.RootDigest[7:] {
+	if (s.Type != "https://in-toto.io/Statement/v1" && s.Type != "https://in-toto.io/Statement/v0.1") || s.PredicateType != PredicateType || len(s.Subject) != 1 || !validDigest(r.RootDigest) || s.Subject[0].Digest["sha256"] != r.RootDigest[7:] {
 		return s, fmt.Errorf("invalid in-toto subject")
 	}
 	if _, err := NewPredicate(r, s.Predicate.Version); err != nil {

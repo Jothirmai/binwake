@@ -40,6 +40,12 @@ func rawPodSpec(value any) (map[string]any, error) {
 }
 
 func bindDeployment(d *Deployment, value any) error {
+	m, _ := value.(map[string]any)
+	meta, _ := m["metadata"].(map[string]any)
+	d.Namespace, _ = meta["namespace"].(string)
+	if d.Namespace == "" {
+		d.Namespace = "default"
+	}
 	spec, err := rawPodSpec(value)
 	if err != nil {
 		return err

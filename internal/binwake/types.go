@@ -112,6 +112,7 @@ type Options struct {
 	MaxEntries       int
 	MaxImages        int
 	ABI              bool             // opt-in dynamic symbol inventory and declared CPU requirements
+	TargetKernel     string           `json:",omitempty"` // declared minimum kernel for legacy loader cache selection
 	ARM64Target      string           // declared ARM64 Go ISA and optional features
 	StrictBinding    bool             // fail closed when candidate symbol types/COPY sizes disagree
 	DiscoverPlugins  bool             // discover language-specific native plugin objects
@@ -149,6 +150,11 @@ func (o Options) Validate() error {
 		}
 		if _, e := parseArmTarget(o.ARM64Target); e != nil {
 			return e
+		}
+	}
+	if o.TargetKernel != "" {
+		if !o.Dependencies || parseKernel(o.TargetKernel) == 0 {
+			return errors.New("target-kernel requires dependencies and a major.minor.patch Linux version")
 		}
 	}
 	if o.StrictBinding && !o.ABI {

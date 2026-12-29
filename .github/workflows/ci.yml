@@ -214,9 +214,49 @@ jobs:
           command -v helm
       - name: Actual Kubernetes API admission and Helm installation
         run: bash scripts/smoke-cluster.sh "$RUNNER_TEMP/binwake"
+  keyless-integration:
+    if: github.event_name == 'push' && github.repository == 'Jothirmai/binwake'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        with:
+          cosign-release: v3.1.5
+      - run: CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags '-X main.version=v0.0.0-ci' -o "$RUNNER_TEMP/binwake" ./cmd/binwake
+      - run: bash scripts/smoke-keyless.sh "$RUNNER_TEMP/binwake"
+  cross-architecture-oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: riscv64
+            triplet: riscv64-linux-gnu
+          - arch: ppc64le
+            triplet: powerpc64le-linux-gnu
+          - arch: s390x
+            triplet: s390x-linux-gnu
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends qemu-user gcc-${{ matrix.triplet }}
+      - run: CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags '-X main.version=v0.0.0-ci' -o "$RUNNER_TEMP/binwake" ./cmd/binwake
+      - run: bash scripts/verify-extra-architectures.sh "$RUNNER_TEMP/binwake" "${{ matrix.arch }}"
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [test, action-smoke, production-integration]
+    needs: [test, action-smoke, production-integration, keyless-integration, cross-architecture-oracle]
     runs-on: ubuntu-latest
     permissions:
       contents: write

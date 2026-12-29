@@ -46,6 +46,9 @@ inputs:
   amd64-level:
     description: Optional declared x86-64 ISA level (1-4).
     default: ''
+  target-kernel:
+    description: Optional minimum declared target Linux kernel version (major.minor.patch).
+    default: ''
   scope:
     description: Comma-separated absolute image paths for expanded ELF inspection.
     default: ''
@@ -135,6 +138,7 @@ runs:
         BINWAKE_COMMAND: ${{ inputs.command }}
         BINWAKE_DEPENDENCIES: ${{ inputs.dependencies }}
         BINWAKE_ABI: ${{ inputs.abi }}
+        BINWAKE_TARGET_KERNEL: ${{ inputs.target-kernel }}
         BINWAKE_AMD64_LEVEL: ${{ inputs.amd64-level }}
         BINWAKE_SCOPE: ${{ inputs.scope }}
         BINWAKE_PLUGINS: ${{ inputs.plugins }}
@@ -188,6 +192,7 @@ runs:
           case "$opt" in ABI) flag=abi;; ARCHIVE_STRICT) flag=strict-archive-architecture;; PERMISSIONS) flag=permissions;; CACHE) flag=cache;; STRICT_BINDING) flag=strict-binding;; DISCOVER_PLUGINS) flag=discover-plugins;; esac
           case "${!var}" in true) args+=("--$flag");; false);; *) echo "$flag must be true or false" >&2; exit 2;; esac
         done
+        if [[ -n "$BINWAKE_TARGET_KERNEL" ]]; then args+=(--target-kernel "$BINWAKE_TARGET_KERNEL"); fi
         if [[ -n "$BINWAKE_AMD64_LEVEL" ]]; then args+=(--amd64-level "$BINWAKE_AMD64_LEVEL"); fi
         if [[ -n "$BINWAKE_SCOPE" ]]; then args+=(--scope "$BINWAKE_SCOPE"); fi
         if [[ -n "$BINWAKE_PLUGINS" ]]; then args+=(--plugins "$BINWAKE_PLUGINS"); fi

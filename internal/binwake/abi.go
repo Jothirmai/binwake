@@ -2,7 +2,6 @@ package binwake
 
 import (
 	"bytes"
-	"encoding/binary"
 	"fmt"
 	"strings"
 )
@@ -42,16 +41,18 @@ func inspectABI(b []byte, size int64, d dynamicInfo) (a abiInfo) {
 	if d.problem != "" {
 		return bad(d.problem)
 	}
-	if d.object.arch != "amd64" && d.object.arch != "arm64" {
+	if !supportedELFABI(d.object.arch) {
 		return bad("unsupported ELF ABI")
 	}
-	lev, arm, err := goISA(b, d.object.arch)
-	if err != nil {
-		return bad(err.Error())
+	if d.object.arch == "amd64" || d.object.arch == "arm64" {
+		lev, arm, err := goISA(b, d.object.arch)
+		if err != nil {
+			return bad(err.Error())
+		}
+		a.cpuLevel = lev
+		a.armLevel = arm
 	}
-	a.cpuLevel = lev
-	a.armLevel = arm
-	bo := binary.LittleEndian
+	bo := elfOrder(b)
 	phoff := bo.Uint64(b[32:40])
 	ents, num := uint64(bo.Uint16(b[54:56])), uint64(bo.Uint16(b[56:58]))
 	tags := map[uint64]uint64{}
@@ -256,7 +257,7 @@ func inspectABI(b []byte, size int64, d dynamicInfo) (a abiInfo) {
 				used[idx] = true
 				// A COPY relocation defines storage in the executable, but
 				// its value and version must be supplied by another object.
-				if (d.object.arch == "amd64" && uint32(info) == 5) || (d.object.arch == "arm64" && uint32(info) == 1024) {
+				if copyRelocation(d.object.arch, uint32(info)) {
 					copies[idx] = true
 				}
 			}
@@ -426,8 +427,24 @@ func (d *dependencyResolver) checkABI(order []string) *failure {
 				return issue(Unknown, "ABI_BUDGET", "Symbol graph budget exceeded", p)
 			}
 			// Versioned lookup semantics differ under musl. Refuse to assert compatibility.
-			if (s.version != "" || s.zeroVersion) && d.loader != "glibc" {
-				return issue(Unknown, "ABI_VERSION_UNSUPPORTED", "Non-glibc symbol version lookup is not modeled", p)
+			if d.loader == "musl" && s.version != "" {
+				// musl resolves default-version symbols by name. Accept only
+				// when every visible default candidate has exactly the required
+				// version, avoiding false success on ambiguous/default mismatches.
+				candidates := exports[s.name][""]
+				if len(candidates) == 0 && len(exports[s.name]) != 0 {
+					return issue(Unknown, "ABI_SYMBOL_VERSION_UNVERIFIED", "No default-version musl symbol: "+s.name, p)
+				}
+				for _, c := range candidates {
+					if c.version != s.version {
+						return issue(Unknown, "ABI_SYMBOL_VERSION_UNVERIFIED", "Musl default symbol does not uniquely match requested version: "+s.name, p)
+					}
+				}
+				if len(candidates) > 0 {
+					s.version = ""
+				}
+			} else if s.zeroVersion && d.loader != "glibc" {
+				return issue(Unknown, "ABI_VERSION_UNSUPPORTED", "Zero-version non-glibc lookup not modeled", p)
 			}
 			if len(exports[s.name][s.version]) == 0 {
 				if len(exports[s.name]) > 0 {

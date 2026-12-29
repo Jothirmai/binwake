@@ -26,6 +26,7 @@ type scanPolicy struct {
 	Dependencies     bool   `json:"dependencies"`
 	ABI              bool   `json:"abi"`
 	AMD64Level       int    `json:"amd64_level"`
+	TargetKernel     string `json:"target_kernel"`
 	ARM64Target      string `json:"arm64_target"`
 	StrictBinding    bool   `json:"strict_binding"`
 	DiscoverPlugins  bool   `json:"discover_plugins"`
@@ -67,6 +68,7 @@ func loadScanPolicy(path string) (binwake.Options, error) {
 	o.ABI = p.ABI
 	o.AMD64Level = p.AMD64Level
 	o.ARM64Target = p.ARM64Target
+	o.TargetKernel = p.TargetKernel
 	o.StrictBinding = p.StrictBinding
 	o.DiscoverPlugins = p.DiscoverPlugins
 	o.Plugins = p.Plugins

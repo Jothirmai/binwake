@@ -25,8 +25,9 @@ FROM scratch
 COPY app /app
 ENTRYPOINT ["/app"]
 DOCKER
-for case in pass fail;do
+for case in pass fail volume;do
   if [[ "$case" == fail ]];then echo 'CMD ["fail"]' >> "$tmp/Dockerfile";fi
+  if [[ "$case" == volume ]]; then sed -i '/CMD /d' "$tmp/Dockerfile"; echo 'VOLUME ["/data"]' >> "$tmp/Dockerfile";fi
   tag="$addr/fixture:$case";images+=("$tag")
   docker build -t "$tag" "$tmp"
   docker push "$tag" > "$tmp/push.log"
@@ -37,6 +38,6 @@ for case in pass fail;do
   "$bin" runtime --trusted-image --image "$digest" --platform "linux/$arch" --report "$tmp/$case-static.json" > "$tmp/$case-runtime.json"
   rc=$?
   set -e
-  if [[ "$case" == pass ]];then [[ "$rc" == 0 ]];else [[ "$rc" == 1 ]];fi
+  if [[ "$case" == pass ]];then [[ "$rc" == 0 ]];elif [[ "$case" == fail ]];then [[ "$rc" == 1 ]];else [[ "$rc" == 2 ]];fi
 done
-echo 'Actual native Docker runtime verified trusted success and application exit failure'
+echo 'Actual native Docker runtime verified trusted success, application exit failure and unsafe declared volume refusal'

@@ -1,0 +1,7 @@
+FROM scratch
+# Supply reviewed, verified native static executables and trusted CA bundle.
+COPY --chmod=0755 binwake /binwake
+COPY --chmod=0755 cosign /cosign
+COPY ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+USER 65532:65532
+ENTRYPOINT ["/binwake"]

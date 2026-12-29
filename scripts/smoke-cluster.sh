@@ -33,6 +33,9 @@ for case,files,_,_,startup,user in m["cases"](arch,0):
 PY
 "$bin" check --platform "linux/$arch" --format json --layout "$tmp/fixture" > "$tmp/base.json"
 digest="$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["root_digest"])' "$tmp/base.json")"
+kubectl -n binwake-trial create configmap startup-config --from-literal=BINARY=/app
+kubectl -n binwake-trial patch configmap startup-config --type=merge -p '{"immutable":true}'
+kubectl -n binwake-trial get configmap startup-config -o json > "$tmp/context.json"
 cat > "$tmp/pod.yaml" <<YAML
 apiVersion: v1
 kind: Pod
@@ -48,9 +51,15 @@ spec:
   - name: fixture
     image: example.invalid/fixture@$digest
     command: ["/app"]
+    envFrom:
+    - configMapRef:
+        name: startup-config
+    readinessProbe:
+      exec:
+        command: ["/app"]
 YAML
 kubectl create --dry-run=server -f "$tmp/pod.yaml" -o json > "$tmp/defaulted.json"
-"$bin" check --abi --deployment "$tmp/defaulted.json" --container fixture --format json --layout "$tmp/fixture" > "$tmp/report.json"
+"$bin" check --abi --deployment "$tmp/defaulted.json" --context-file "$tmp/context.json" --container fixture --format json --layout "$tmp/fixture" > "$tmp/report.json"
 openssl genpkey -algorithm ED25519 -out "$tmp/private.pem"
 openssl pkey -in "$tmp/private.pem" -pubout -out "$tmp/public.pem"
 "$bin" attest --key "$tmp/private.pem" --report "$tmp/report.json" > "$tmp/envelope.json"
@@ -65,7 +74,7 @@ kubectl -n binwake-system create secret generic binwake-public --from-file="$tmp
 kubectl -n binwake-system create secret tls binwake-tls --cert="$tmp/tls.crt" --key="$tmp/tls.key"
 ca="$(base64 -w0 "$tmp/tls.crt")"
 helm lint "$base/deploy/helm/binwake" --set-string "image=$cluster:local" --set-string "caBundle=$ca"
-if ! helm upgrade --install binwake "$base/deploy/helm/binwake" -n binwake-system --set-string "image=$cluster:local" --set-string "caBundle=$ca" --set-string publicKeySecret=binwake-public --set replicas=1 --wait --timeout 120s; then
+if ! helm upgrade --install binwake "$base/deploy/helm/binwake" -n binwake-system --set-string "image=$cluster:local" --set-string "caBundle=$ca" --set-string publicKeySecret=binwake-public --set replicas=2 --set verifyScheduledNodes=true --set 'contextResources.binwake-trial.configMaps[0]=startup-config' --wait --timeout 120s; then
   kubectl -n binwake-system get pods -o wide >&2 || true
   kubectl -n binwake-system describe pods >&2 || true
   kubectl -n binwake-system logs -l app.kubernetes.io/name=binwake --all-containers --tail=100 >&2 || true
@@ -83,4 +92,20 @@ for i in {1..20}; do
 done
 [[ "$denied" == true ]] || { cat "$tmp/denied.log" >&2;echo 'mutated Pod not denied by Binwake' >&2;exit 1; }
 kubectl create --dry-run=server -f "$tmp/pod.yaml" -o json > "$tmp/allowed.json"
-echo 'Live kind API admission accepted exact contract and rejected mutated command'
+# Real scheduled Pod metadata update must not re-authorize an unchanged launch.
+kubectl create -f "$tmp/pod.yaml"
+kubectl -n binwake-trial wait --for=jsonpath='{.spec.nodeName}' pod/fixture --timeout=60s
+kubectl -n binwake-trial annotate pod fixture binwake-test=metadata-update
+if kubectl -n binwake-trial set image pod/fixture fixture=example.invalid/fixture:untrusted > "$tmp/wrong-update.log" 2>&1; then
+  echo 'Untrusted scheduled image update accepted' >&2; exit 1
+fi
+grep -q 'admission webhook.*denied\|denied the request' "$tmp/wrong-update.log"
+# Bounded concurrent admission through both replicas, never execute an untrusted image.
+sed 's/name: fixture$/name: fixture-other/' "$tmp/pod.yaml" | sed 's/^  - name: fixture-other$/  - name: fixture/' > "$tmp/load.yaml"
+for n in {1..4}; do
+ (for i in {1..4};do kubectl create --dry-run=server -f "$tmp/load.yaml" -o json >/dev/null;done) &
+ jobs[$n]=$!
+done
+for pid in "${jobs[@]}";do wait "$pid";done
+kubectl -n binwake-system get deployment binwake-admission -o jsonpath='{.status.readyReplicas}' | grep -qx '2'
+echo 'Live kind API verified immutable context, executable probe, exact contract, scheduled metadata update, denied mutation and concurrent admission with two replicas'

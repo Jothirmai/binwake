@@ -28,7 +28,7 @@ M = runpy.run_path(str(BASE / "smoke-registry.py"))
 
 def layout(root, arch, files, startup=True, user=None):
     M["objects"].clear()
-    machine = 62 if arch == "amd64" else 183
+    machine = {"amd64":62,"arm64":183,"riscv64":243,"ppc64le":21,"s390x":22}[arch]
     desc = M["image"](arch, machine, startup=startup, files=files)
     if user:
         manifest = json.loads(M["objects"][desc["digest"]][0])

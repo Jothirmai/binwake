@@ -1,7 +1,6 @@
 package binwake
 
 import (
-	"encoding/binary"
 	"fmt"
 )
 
@@ -33,7 +32,7 @@ func elfHash(s string) uint32 {
 // GNU symbol-version records are linked structures addressed through
 // PT_LOAD segments. Read only file-backed bytes within the retained prefix.
 func versionBytes(b []byte, addr uint64) ([]byte, error) {
-	bo := binary.LittleEndian
+	bo := elfOrder(b)
 	phoff := bo.Uint64(b[32:40])
 	ents, num := uint64(bo.Uint16(b[54:56])), uint64(bo.Uint16(b[56:58]))
 	var out []byte
@@ -68,7 +67,7 @@ func readVersions(b []byte, t versionTags, get func(uint64) (string, error), d *
 	if t.seen[0x6ffffffe] != t.seen[0x6fffffff] || t.seen[0x6ffffffc] != t.seen[0x6ffffffd] {
 		return fmt.Errorf("incomplete version table tags")
 	}
-	bo := binary.LittleEndian
+	bo := elfOrder(b)
 	record := func(table []byte, off uint64, n uint64) ([]byte, error) {
 		if off > uint64(len(table)) || n > uint64(len(table))-off {
 			return nil, fmt.Errorf("truncated version table")

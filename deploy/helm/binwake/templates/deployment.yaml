@@ -5,6 +5,11 @@ metadata:
   namespace: {{ .Release.Namespace }}
 spec:
   replicas: {{ .Values.replicas }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: binwake
@@ -15,11 +20,22 @@ spec:
         app.kubernetes.io/name: binwake
         app.kubernetes.io/instance: {{ .Release.Name }}
     spec:
-      automountServiceAccountToken: false
+      serviceAccountName: {{ .Release.Name }}-admission
+      automountServiceAccountToken: {{ or .Values.verifyScheduledNodes (not (empty .Values.contextResources)) }}
+      topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: kubernetes.io/hostname
+        whenUnsatisfiable: ScheduleAnyway
+        labelSelector:
+          matchLabels:
+            app.kubernetes.io/name: binwake
+            app.kubernetes.io/instance: {{ .Release.Name }}
+      terminationGracePeriodSeconds: {{ add .Values.requestTimeoutSeconds 5 }}
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
         runAsGroup: 65532
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -40,6 +56,28 @@ spec:
         - /tls/tls.key
         - --listen
         - :8443
+        - --request-timeout
+        - {{ printf "%ds" (int .Values.requestTimeoutSeconds) | quote }}
+        - --max-inflight
+        - {{ .Values.maxInflight | quote }}
+        {{- if .Values.verifyScheduledNodes }}
+        - --verify-scheduled-nodes
+        {{- end }}
+        {{- if .Values.contextResources }}
+        - --context-namespaces
+        - {{ keys .Values.contextResources | sortAlpha | join "," | quote }}
+        {{- if .Values.contextKeySecret }}
+        - --context-key
+        - /context-key/key
+        {{- end }}
+        {{- end }}
+        {{- if .Values.cosignPath }}
+        - --cosign-path
+        - {{ .Values.cosignPath | quote }}
+        env:
+        - name: HOME
+          value: /cosign-cache
+        {{- end }}
         ports:
         - name: https
           containerPort: 8443
@@ -63,6 +101,15 @@ spec:
         resources:
           {{- toYaml .Values.resources | nindent 10 }}
         volumeMounts:
+        {{- if .Values.cosignPath }}
+        - name: cosign-cache
+          mountPath: /cosign-cache
+        {{- end }}
+        {{- if .Values.contextKeySecret }}
+        - name: context-key
+          mountPath: /context-key
+          readOnly: true
+        {{- end }}
         - name: policy
           mountPath: /policy
           readOnly: true
@@ -75,6 +122,16 @@ spec:
           readOnly: true
         {{- end }}
       volumes:
+      {{- if .Values.cosignPath }}
+      - name: cosign-cache
+        emptyDir:
+          sizeLimit: 128Mi
+      {{- end }}
+      {{- if .Values.contextKeySecret }}
+      - name: context-key
+        secret:
+          secretName: {{ .Values.contextKeySecret }}
+      {{- end }}
       - name: policy
         configMap:
           name: {{ .Values.policyConfigMap }}

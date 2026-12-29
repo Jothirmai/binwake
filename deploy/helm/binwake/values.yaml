@@ -16,3 +16,11 @@ resources:
   limits:
     cpu: "1"
     memory: 256Mi
+# Optional narrowly scoped API access. Names are explicit, not wildcarded.
+verifyScheduledNodes: false
+contextResources: {}
+# Example: trial: { configMaps: [startup-config], secrets: [startup-secret] }
+contextKeySecret: ""
+cosignPath: ""
+requestTimeoutSeconds: 4
+maxInflight: 8

@@ -108,6 +108,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.StringVar(&o.ARM64Target, "arm64-target", o.ARM64Target, "declared ARM64 target e.g. v8.0,lse,crypto")
 	flags.BoolVar(&o.StrictBinding, "strict-binding", o.StrictBinding, "check candidate symbol types and COPY sizes conservatively")
 	flags.BoolVar(&o.DiscoverPlugins, "discover-plugins", o.DiscoverPlugins, "discover recognized language native plugins; requires plugin-loader")
+	flags.StringVar(&o.TargetKernel, "target-kernel", o.TargetKernel, "declared target Linux kernel major.minor.patch")
 	flags.IntVar(&o.AMD64Level, "amd64-level", o.AMD64Level, "declared target ISA level 1-4 (0 unspecified)")
 	flags.StringVar(&o.Plugins, "plugins", o.Plugins, "comma-separated declared plugin paths")
 	flags.StringVar(&o.PluginLoader, "plugin-loader", o.PluginLoader, "absolute image loader used for independent plugin dependency inspection")
@@ -115,6 +116,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.StringVar(&o.Scope, "scope", o.Scope, "comma-separated absolute paths for additional ELF and JAR architecture inspection")
 	flags.BoolVar(&o.Permissions, "permissions", o.Permissions, "verify known launch identity and path mode bits")
 	deploy := flags.String("deployment", "", "rendered Kubernetes workload YAML or JSON file (digest-pinned image)")
+	contextFile := flags.String("context-file", "", "operator JSON snapshot of immutable Kubernetes context objects")
+	contextKeyFile := flags.String("context-key", "", "protected 32-byte HMAC key for context binding")
 	container := flags.String("container", "", "workload container name")
 	flags.IntVar(&o.Parallel, "parallel", 1, "bounded concurrent platform scans (1-4)")
 	cache := flags.Bool("cache", false, "reuse verified layer metadata in this process")
@@ -166,6 +169,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 2
 		}
+		if *contextFile != "" || *contextKeyFile != "" {
+			items, k, e := readContextSnapshot(*contextFile, *contextKeyFile)
+			if e != nil {
+				fmt.Fprintln(stderr, e)
+				return 2
+			}
+			if e = d.BindContext(items, k); e != nil {
+				fmt.Fprintln(stderr, e)
+				return 2
+			}
+		}
 		o.Deployment = d
 		if d.Platform != "" {
 			if o.Platform != "all" && o.Platform != d.Platform {
@@ -179,7 +193,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			o.Platform = d.Platform
 			o.RequirePlatforms = d.Platform
 		}
-	} else if *container != "" {
+	} else if *container != "" || *contextFile != "" || *contextKeyFile != "" {
 		fmt.Fprintln(stderr, "--container needs --deployment")
 		return 2
 	}

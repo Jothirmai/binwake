@@ -3,6 +3,7 @@ package binwake
 import (
 	"context"
 	"crypto/ed25519"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -85,6 +86,59 @@ func TestDeploymentBoundAdmission(t *testing.T) {
 			t.Fatal("mutated Pod admitted")
 		}
 	}
+	// An existing scheduled Pod can receive metadata changes without a new
+	// launch authorization; spec changes need old identity and verified node.
+	scheduled := strings.Replace(pod, `"kind":"Pod","spec":{`, `"kind":"Pod","metadata":{"name":"fixture","namespace":"trial","uid":"uid-1"},"spec":{"nodeName":"worker-node",`, 1)
+	meta := strings.Replace(scheduled, `"uid":"uid-1"`, `"uid":"uid-1","labels":{"test":"yes"}`, 1)
+	update := func(old, next string, sub string) AdmissionReview {
+		x := review(next)
+		x.Request.Operation = "UPDATE"
+		x.Request.OldObject = json.RawMessage(old)
+		x.Request.SubResource = sub
+		return x
+	}
+	if !EvaluateAdmission(update(scheduled, meta, ""), p, nil).Response.Allowed {
+		t.Fatal("scheduled metadata update rejected")
+	}
+	if EvaluateAdmission(review(scheduled), p, nil).Response.Allowed {
+		t.Fatal("direct node assignment admitted on create")
+	}
+	changed := strings.Replace(scheduled, "$(BINARY)", "/missing", 1)
+	if EvaluateAdmission(update(scheduled, changed, ""), p, nil).Response.Allowed {
+		t.Fatal("unverified scheduled mutation admitted")
+	}
+	resolver := AdmissionResolvers{NodePlatform: func(context.Context, string) (string, error) { return "linux/amd64", nil }}
+	if EvaluateAdmissionWithResolvers(context.Background(), update(scheduled, changed, ""), p, nil, resolver).Response.Allowed {
+		t.Fatal("unsigned scheduled mutation admitted")
+	}
+	if !EvaluateAdmissionWithResolvers(context.Background(), update(scheduled, scheduled, "ephemeralcontainers"), p, nil, resolver).Response.Allowed {
+		t.Fatal("existing signed contract with trusted node not recognized")
+	}
+	wrong := AdmissionResolvers{NodePlatform: func(context.Context, string) (string, error) { return "linux/arm64", nil }}
+	if EvaluateAdmissionWithResolvers(context.Background(), update(scheduled, scheduled, "ephemeralcontainers"), p, nil, wrong).Response.Allowed {
+		t.Fatal("wrong scheduled architecture admitted")
+	}
+	// One stale local entry must not prevent independent valid evidence.
+	var statement Statement
+	if e := json.Unmarshal(p.Attestations[ds[0].Hash].Payload, &statement); e != nil {
+		t.Fatal(e)
+	}
+	stale, e := SignReportUntil(statement.Predicate.Report, statement.Predicate.Version, priv, time.Now().Add(-2*time.Hour), time.Hour)
+	if e != nil {
+		t.Fatal(e)
+	}
+	current := p.Attestations[ds[0].Hash]
+	p.Attestations[ds[0].Hash] = stale
+	if e = ValidateAdmissionPolicy(p, nil); e != nil {
+		t.Fatalf("stale local entry prevented service readiness: %v", e)
+	}
+	if EvaluateAdmission(review(pod), p, nil).Response.Allowed {
+		t.Fatal("stale evidence admitted")
+	}
+	if p.verify(p.Attestations[ds[1].Hash], nil, p.verifier(base.RootDigest, ds[1].Hash, o.Platform)) != nil {
+		t.Fatal("unrelated valid evidence unavailable")
+	}
+	p.Attestations[ds[0].Hash] = current
 	// Deployment admission can require separate trusted native runtime
 	// evidence for the same digest/platform in addition to each Pod contract.
 	base.ToolVersion = "v4-test"
@@ -284,8 +338,12 @@ func TestAdditionalArchitectures(t *testing.T) {
 		}
 		o.Dependencies = true
 		r = scanFixture(t, cfg("/app"), x.arch, o, file("app", b))
-		if r.Status != Unknown {
-			t.Fatalf("unsupported loader %+v", r)
+		if r.Status != Pass {
+			t.Fatalf("static deep verification %+v", r)
+		}
+		o.ABI = true
+		if r = scanFixture(t, cfg("/app"), x.arch, o, file("app", b)); r.Status != Pass {
+			t.Fatalf("static ABI %+v", r)
 		}
 	}
 }
@@ -320,5 +378,171 @@ func TestDiscoverNativePlugin(t *testing.T) {
 	r = scanFixture(t, cfg("/app"), "amd64", o, items...)
 	if r.Status != Pass || !codePresent(r, "DECLARED_PLUGIN_DEPENDENCIES_MATCH") {
 		t.Fatalf("%+v", r)
+	}
+}
+
+func TestImmutableContextAndExecHooks(t *testing.T) {
+	f := newFixture(t)
+	f.addImage("amd64", "amd64", cfg("/app"), nil, tarBytes(t, file("app", elf(62, ""))))
+	dir := f.finish()
+	o := DefaultOptions()
+	o.ABI = true
+	o.Dependencies = true
+	o.Platform = "linux/amd64"
+	base := Scan(context.Background(), "", dir, o)
+	pod := fmt.Sprintf(`{"kind":"Pod","metadata":{"namespace":"trial"},"spec":{"nodeSelector":{"kubernetes.io/arch":"amd64"},"containers":[{"name":"fixture","image":"example.invalid/fixture@%s","command":["$(BINARY)"],"envFrom":[{"configMapRef":{"name":"config"}}],"env":[{"name":"PASSWORD","valueFrom":{"secretKeyRef":{"name":"secret","key":"pass"}}}],"volumeMounts":[{"name":"config","mountPath":"/config"}],"readinessProbe":{"exec":{"command":["/config/probe"]}}}],"volumes":[{"name":"config","configMap":{"name":"config","items":[{"key":"probe","path":"probe","mode":493}]}}]}}`, base.RootDigest)
+	cm := json.RawMessage(fmt.Sprintf(`{"kind":"ConfigMap","metadata":{"namespace":"trial","name":"config","uid":"cm-1"},"immutable":true,"data":{"BINARY":"/app"},"binaryData":{"probe":%q}}`, base64.StdEncoding.EncodeToString(elf(62, ""))))
+	secret := json.RawMessage(`{"kind":"Secret","metadata":{"namespace":"trial","name":"secret","uid":"secret-1"},"immutable":true,"data":{"pass":"c2VjcmV0LXN1cGVyLXNlbnNpdGl2ZQ=="}}`)
+	key := make([]byte, 32)
+	key[0] = 1
+	parse := func(body string) *Deployment {
+		ds, e := ParseWorkloads([]byte(body))
+		if e != nil || len(ds) != 1 {
+			t.Fatalf("parse: %v", e)
+		}
+		return ds[0]
+	}
+	d := parse(pod)
+	o.Deployment = d
+	if r := Scan(context.Background(), "", dir, o); r.Status == Pass {
+		t.Fatal("unbound context passed")
+	}
+	if e := d.BindContext([]json.RawMessage{cm, secret}, key); e != nil {
+		t.Fatal(e)
+	}
+	r := Scan(context.Background(), "", dir, o)
+	if r.Status != Pass || !containsString(r.Checks, "external-context") || !containsString(r.Checks, "deployment-exec-hooks") {
+		t.Fatalf("%+v %+v", r, r.Results)
+	}
+	b, _ := json.Marshal(r)
+	if strings.Contains(string(b), "secret-super-sensitive") || strings.Contains(string(b), "/config/probe") {
+		t.Fatal("sensitive context leaked")
+	}
+	changed := parse(pod)
+	if e := changed.BindContext([]json.RawMessage{json.RawMessage(strings.Replace(string(cm), "cm-1", "cm-2", 1)), secret}, key); e != nil || changed.Hash == d.Hash {
+		t.Fatal("resource identity did not bind")
+	}
+	if e := parse(pod).BindContext([]json.RawMessage{cm, secret}, nil); e == nil {
+		t.Fatal("unkeyed secret accepted")
+	}
+	if e := parse(pod).BindContext([]json.RawMessage{json.RawMessage(strings.Replace(string(cm), "true", "false", 1)), secret}, key); e == nil {
+		t.Fatal("mutable context accepted")
+	}
+	broken := parse(strings.Replace(pod, "/config/probe", "/missing", 1))
+	if e := broken.BindContext([]json.RawMessage{cm, secret}, key); e != nil {
+		t.Fatal(e)
+	}
+	o.Deployment = broken
+	if r := Scan(context.Background(), "", dir, o); r.Status != Fail {
+		t.Fatalf("missing hook passed: %+v", r.Results)
+	}
+}
+
+func TestKeylessAdmissionPolicy(t *testing.T) {
+	f := newFixture(t)
+	f.addImage("amd64", "amd64", cfg("/app"), nil, tarBytes(t, file("app", elf(62, ""))))
+	o := DefaultOptions()
+	o.Platform = "linux/amd64"
+	r := Scan(context.Background(), "", f.finish(), o)
+	r.ToolVersion = "v4-test"
+	pred, e := NewPredicate(r, r.ToolVersion)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s := Statement{Type: "https://in-toto.io/Statement/v1", Subject: []Subject{{Name: "fixture", Digest: map[string]string{"sha256": r.RootDigest[7:]}}}, PredicateType: PredicateType, Predicate: pred}
+	p := AdmissionPolicy{Mode: "image", PolicyHash: r.PolicyHash, Platforms: []string{o.Platform}, Checks: []string{"startup"}, RegistryRepositories: []string{"example.invalid/fixture"}, KeylessIdentity: "https://example.invalid/workflow", KeylessIssuer: "https://issuer.invalid"}
+	if e := ValidateAdmissionPolicy(p, nil); e != nil {
+		t.Fatal(e)
+	}
+	var review AdmissionReview
+	_ = json.Unmarshal([]byte(fmt.Sprintf(`{"apiVersion":"admission.k8s.io/v1","kind":"AdmissionReview","request":{"uid":"uid","operation":"CREATE","resource":{"version":"v1","resource":"pods"},"object":{"kind":"Pod","spec":{"nodeSelector":{"kubernetes.io/arch":"amd64"},"containers":[{"name":"app","image":"example.invalid/fixture@%s"}]}}}}`, r.RootDigest)), &review)
+	evidence := shaBytes([]byte("verified payload"))
+	resolver := AdmissionResolvers{Keyless: func(_ context.Context, ref, id, issuer string, v VerificationPolicy) (Statement, string, error) {
+		if id != p.KeylessIdentity || issuer != p.KeylessIssuer || !strings.HasSuffix(ref, r.RootDigest) {
+			t.Fatal("unbound keyless lookup")
+		}
+		return s, evidence, nil
+	}}
+	if !EvaluateAdmissionWithResolvers(context.Background(), review, p, nil, resolver).Response.Allowed {
+		t.Fatal("valid keyless evidence denied")
+	}
+	if EvaluateAdmission(review, p, nil).Response.Allowed {
+		t.Fatal("keyless without verifier passed")
+	}
+	p.RevokedEvidence = []string{evidence}
+	if EvaluateAdmissionWithResolvers(context.Background(), review, p, nil, resolver).Response.Allowed {
+		t.Fatal("revoked keyless evidence passed")
+	}
+	p.RevokedEvidence = nil
+	p.RegistryRepositories = []string{"other.invalid/fixture"}
+	if EvaluateAdmissionWithResolvers(context.Background(), review, p, nil, resolver).Response.Allowed {
+		t.Fatal("unapproved keyless repository passed")
+	}
+}
+
+func TestExtraArchitectureDynamic(t *testing.T) {
+	for _, x := range []struct {
+		arch, loader string
+		machine      uint16
+		flags        uint32
+	}{
+		{"riscv64", "/lib/ld-linux-riscv64-lp64d.so.1", 243, 4},
+		{"ppc64le", "/lib64/ld64.so.2", 21, 2},
+		{"s390x", "/lib/ld64.so.1", 22, 0},
+	} {
+		t.Run(x.arch, func(t *testing.T) {
+			convert := func(b []byte) []byte {
+				le := binary.LittleEndian
+				le.PutUint32(b[48:], x.flags)
+				if x.arch != "s390x" {
+					return b
+				}
+				n := int(le.Uint16(b[56:]))
+				be := binary.BigEndian
+				b[5] = 2
+				for _, off := range []int{16, 18, 52, 54, 56, 58, 60, 62} {
+					be.PutUint16(b[off:], le.Uint16(b[off:]))
+				}
+				for _, off := range []int{20, 48} {
+					be.PutUint32(b[off:], le.Uint32(b[off:]))
+				}
+				for _, off := range []int{24, 32, 40} {
+					be.PutUint64(b[off:], le.Uint64(b[off:]))
+				}
+				for i := 0; i < n; i++ {
+					p := 64 + 56*i
+					typ := le.Uint32(b[p:])
+					if typ == 2 {
+						off := int(le.Uint64(b[p+8:]))
+						size := int(le.Uint64(b[p+32:]))
+						for k := off; k < off+size; k += 8 {
+							be.PutUint64(b[k:], le.Uint64(b[k:]))
+						}
+					}
+					for _, j := range []int{0, 4} {
+						be.PutUint32(b[p+j:], le.Uint32(b[p+j:]))
+					}
+					for _, j := range []int{8, 16, 24, 32, 40, 48} {
+						be.PutUint64(b[p+j:], le.Uint64(b[p+j:]))
+					}
+				}
+				return b
+			}
+			o := DefaultOptions()
+			o.ABI = false
+			o.Dependencies = true
+			o.Platform = "linux/" + x.arch
+			app := file("app", convert(dynamicELF(x.machine, x.loader, false, []string{"/lib/liba.so"}, "", "")))
+			loader := file(strings.TrimPrefix(x.loader, "/"), convert(dynamicELF(x.machine, "", false, nil, "", "")))
+			lib := regular("lib/liba.so", convert(dynamicELF(x.machine, "", true, nil, "", "liba.so")), 0644)
+			if r := scanFixture(t, cfg("/app"), x.arch, o, app, loader, lib); r.Status != Pass {
+				t.Fatalf("valid dynamic fixture %+v", r)
+			}
+			o.ABI = true
+			expect(t, scanFixture(t, cfg("/app"), x.arch, o, app, loader, lib), Unknown, "ABI_METADATA_INCOMPLETE")
+			o.ABI = false
+			expect(t, scanFixture(t, cfg("/app"), x.arch, o, app, loader), Fail, "LIBRARY_MISSING")
+			expect(t, scanFixture(t, cfg("/app"), x.arch, o, app, loader, regular("lib/liba.so", dynamicELF(62, "", true, nil, "", ""), 0644)), Fail, "LIBRARY_ARCH_MISMATCH")
+		})
 	}
 }

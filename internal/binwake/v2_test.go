@@ -260,3 +260,65 @@ func TestKnownDefaultLoaderProfile(t *testing.T) {
 		t.Fatal("conflicting loader profiles should not be inferred")
 	}
 }
+
+func TestKernelAndModernCache(t *testing.T) {
+	ent := cacheEntry{name: "liba.so", file: "/lib/liba.so", flags: 0x303, osversion: parseKernel("5.4.0")}
+	b := cacheFixture(ent)
+	c := inspectCache(b, int64(len(b)))
+	o := DefaultOptions()
+	if _, p := c.lookupTarget("amd64", ent.name, o, 0, false); p == "" {
+		t.Fatal("undeclared kernel passed")
+	}
+	o.TargetKernel = "5.3.9"
+	if _, p := c.lookupTarget("amd64", ent.name, o, 0, false); p == "" {
+		t.Fatal("older kernel passed")
+	}
+	o.TargetKernel = "6.8.0"
+	if got, p := c.lookupTarget("amd64", ent.name, o, 0, false); p != "" || got != ent.file {
+		t.Fatalf("%s %s", got, p)
+	}
+	hw := cacheEntry{name: "liba.so", file: "/lib/glibc-hwcaps/x86-64-v3/liba.so", flags: 0x303, hwcap: 1 << 62}
+	b = cacheFixture(hw, ent)
+	le := binary.LittleEndian
+	nameOffset := len(b)
+	b = append(b, []byte("x86-64-v3\x00")...)
+	le.PutUint32(b[24:], uint32(len(b)-48-48))
+	for len(b)%4 != 0 {
+		b = append(b, 0)
+	}
+	ext := len(b)
+	b = append(b, make([]byte, 28)...)
+	le.PutUint32(b[32:], uint32(ext))
+	le.PutUint32(b[ext:], 3936625012)
+	le.PutUint32(b[ext+4:], 1)
+	le.PutUint32(b[ext+8:], 1)
+	le.PutUint32(b[ext+16:], uint32(ext+24))
+	le.PutUint32(b[ext+20:], 4)
+	le.PutUint32(b[ext+24:], uint32(nameOffset))
+	c = inspectCache(b, int64(len(b)))
+	if c.problem != "" {
+		t.Fatal(c.problem)
+	}
+	o.AMD64Level = 2
+	if got, p := c.lookupTarget("amd64", ent.name, o, 0, true); p != "" || got != ent.file {
+		t.Fatalf("%s %s", got, p)
+	}
+	o.AMD64Level = 3
+	if got, p := c.lookupTarget("amd64", ent.name, o, 0, true); p != "" || got != hw.file {
+		t.Fatalf("%s %s", got, p)
+	}
+	if _, p := c.lookupTarget("amd64", ent.name, o, 0, false); p == "" {
+		t.Fatal("unrecognized loader passed")
+	}
+	b = cacheFixture(cacheEntry{name: "liba.so", file: "/lib/liba.so", flags: 0x403})
+	b[28] = 3
+	be := binary.BigEndian
+	for _, i := range []int{20, 24, 32, 48, 52, 56, 60} {
+		be.PutUint32(b[i:], le.Uint32(b[i:]))
+	}
+	be.PutUint64(b[64:], le.Uint64(b[64:]))
+	c = inspectCache(b, int64(len(b)))
+	if got, p := c.lookup("s390x", "liba.so"); p != "" || got != "/lib/liba.so" {
+		t.Fatalf("%s %s", got, p)
+	}
+}

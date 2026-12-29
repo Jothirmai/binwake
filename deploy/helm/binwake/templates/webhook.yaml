@@ -7,7 +7,7 @@ webhooks:
   admissionReviewVersions: [v1]
   sideEffects: None
   failurePolicy: Fail
-  timeoutSeconds: 5
+  timeoutSeconds: {{ add .Values.requestTimeoutSeconds 1 }}
   namespaceSelector:
     matchLabels:
       {{ .Values.namespaceLabel | quote }}: {{ .Values.namespaceLabelValue | quote }}

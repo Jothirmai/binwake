@@ -2,7 +2,6 @@ package binwake
 
 import (
 	"bytes"
-	"encoding/binary"
 	"fmt"
 	"strings"
 )
@@ -55,18 +54,36 @@ func inspectDynamic(b []byte, size int64) dynamicInfo {
 	if d.object.problem != "" {
 		return bad(d.object.problem)
 	}
-	if d.object.arch == "amd64" || d.object.arch == "arm64" {
-		if b[7] != 0 && b[7] != 3 || b[8] != 0 || binary.LittleEndian.Uint32(b[48:52]) != 0 {
-			return bad("Non-baseline Linux ELF OS/ABI identification or machine flags")
+	if !supportedELFABI(d.object.arch) {
+		return bad("unsupported architecture for dynamic metadata")
+	}
+	if len(b) < 64 || b[4] != 2 || (b[5] != 1 && b[5] != 2) {
+		return bad("dependency metadata requires ELF64")
+	}
+	bo := elfOrder(b)
+	if b[7] != 0 && b[7] != 3 || b[8] != 0 {
+		return bad("non-baseline Linux ELF OS/ABI identification")
+	}
+	flags := d.object.flags
+	switch d.object.arch {
+	case "amd64", "arm64", "s390x":
+		if flags != 0 {
+			return bad("unsupported ELF machine flags")
+		}
+	case "riscv64":
+		// Standard RVC and double/soft-float LP64 ABIs only. Dynamic
+		// objects must use one consistent floating-point ABI.
+		if flags&^7 != 0 || flags&6 != 0 && flags&6 != 4 {
+			return bad("unsupported RISC-V machine flags")
+		}
+	case "ppc64le":
+		if flags != 2 && (flags != 0 || d.object.dynamic) {
+			return bad("PPC64LE dynamic objects require ELFv2")
 		}
 	}
 	if !d.object.dynamic {
 		return d
 	}
-	if len(b) < 64 || b[4] != 2 || b[5] != 1 {
-		return bad("dependency metadata requires little-endian ELF64")
-	}
-	bo := binary.LittleEndian
 	phoff := bo.Uint64(b[32:40])
 	ents := uint64(bo.Uint16(b[54:56]))
 	num := uint64(bo.Uint16(b[56:58]))

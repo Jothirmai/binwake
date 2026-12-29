@@ -4,13 +4,16 @@ import (
 	"binwake/internal/binwake"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"github.com/google/go-containerregistry/pkg/name"
 	"io"
 	"os/exec"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -38,16 +41,13 @@ func cosignCommand(args []string, out, errOut io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "cosign", "verify-attestation", "--type", binwake.PredicateType, "--certificate-identity", *identity, "--certificate-oidc-issuer", *issuer, "--output", "json", "--", ref.Name())
-	var stdout cappedOutput
-	cmd.Stdout = &stdout
-	cmd.Stderr = io.Discard
-	if e = cmd.Run(); e != nil || stdout.overflow {
-		fmt.Fprintln(errOut, "Cosign keyless verification unavailable or failed")
+	p := binwake.VerificationPolicy{Digest: ref.DigestStr(), PolicyHash: *policy, ContractHash: *contract, Platforms: splitNonempty(*platforms), Checks: splitNonempty(*checks), RequireExpiry: true, MaxAge: *age, AllowedVersions: splitNonempty(*versions)}
+	executable, e := exec.LookPath("cosign")
+	if e != nil {
+		fmt.Fprintln(errOut, "Cosign executable unavailable")
 		return 2
 	}
-	p := binwake.VerificationPolicy{Digest: ref.DigestStr(), PolicyHash: *policy, ContractHash: *contract, Platforms: splitNonempty(*platforms), Checks: splitNonempty(*checks), RequireExpiry: true, MaxAge: *age, AllowedVersions: splitNonempty(*versions)}
-	s, e := verifyCosignPayloads(stdout.b, p)
+	s, _, e := runCosignVerified(ctx, executable, ref.Name(), *identity, *issuer, p, 48<<20)
 	if e != nil {
 		fmt.Fprintln(errOut, e)
 		return 1
@@ -61,17 +61,82 @@ func cosignCommand(args []string, out, errOut io.Writer) int {
 type cappedOutput struct {
 	b        []byte
 	overflow bool
+	limit    int
 }
 
 func (b *cappedOutput) Write(p []byte) (int, error) {
-	if len(p) > 48<<20-len(b.b) {
+	limit := b.limit
+	if limit == 0 {
+		limit = 48 << 20
+	}
+	if len(p) > limit-len(b.b) {
 		b.overflow = true
 		return len(p), nil
 	}
 	b.b = append(b.b, p...)
 	return len(p), nil
 }
+func runCosignVerified(ctx context.Context, path, image, identity, issuer string, p binwake.VerificationPolicy, limit int) (binwake.Statement, string, error) {
+	ref, err := name.NewDigest(image)
+	if err != nil {
+		return binwake.Statement{}, "", fmt.Errorf("digest-pinned image required")
+	}
+	cmd := exec.CommandContext(ctx, path, "verify-attestation", "--type", binwake.PredicateType, "--certificate-identity", identity, "--certificate-oidc-issuer", issuer, "--output", "json", "--", ref.Name())
+	stdout := cappedOutput{limit: limit}
+	cmd.Stdout, cmd.Stderr = &stdout, io.Discard
+	if err = cmd.Run(); err != nil || stdout.overflow {
+		return binwake.Statement{}, "", fmt.Errorf("Cosign keyless verification unavailable or failed")
+	}
+	return verifyCosignDetailed(stdout.b, p)
+}
+
+type cachedCosign struct {
+	statement binwake.Statement
+	digest    string
+	until     time.Time
+}
+
+func keylessResolver(path string) (func(context.Context, string, string, string, binwake.VerificationPolicy) (binwake.Statement, string, error), error) {
+	if !filepath.IsAbs(path) {
+		return nil, fmt.Errorf("Cosign path must be absolute")
+	}
+	if _, err := exec.LookPath(path); err != nil {
+		return nil, err
+	}
+	var mu sync.Mutex
+	cache := map[string]cachedCosign{}
+	cacheBytes := 0
+	return func(ctx context.Context, image, identity, issuer string, p binwake.VerificationPolicy) (binwake.Statement, string, error) {
+		raw, _ := json.Marshal([]any{image, identity, issuer, p})
+		k := string(raw)
+		mu.Lock()
+		v, ok := cache[k]
+		mu.Unlock()
+		if ok && time.Now().Before(v.until) {
+			if s, e := binwake.VerifyStatement(v.statement, p); e == nil {
+				return s, v.digest, nil
+			}
+		}
+		s, digest, e := runCosignVerified(ctx, path, image, identity, issuer, p, 4<<20)
+		if e == nil {
+			raw, _ := json.Marshal(s)
+			mu.Lock()
+			if len(cache) >= 64 || cacheBytes+len(raw) > 8<<20 {
+				clear(cache)
+				cacheBytes = 0
+			}
+			cacheBytes += len(raw)
+			cache[k] = cachedCosign{s, digest, time.Now().Add(30 * time.Second)}
+			mu.Unlock()
+		}
+		return s, digest, e
+	}, nil
+}
 func verifyCosignPayloads(b []byte, p binwake.VerificationPolicy) (binwake.Statement, error) {
+	s, _, err := verifyCosignDetailed(b, p)
+	return s, err
+}
+func verifyCosignDetailed(b []byte, p binwake.VerificationPolicy) (binwake.Statement, string, error) {
 	type dsse struct {
 		DSSEEnvelope *struct {
 			Payload     []byte `json:"payload"`
@@ -89,23 +154,23 @@ func verifyCosignPayloads(b []byte, p binwake.VerificationPolicy) (binwake.State
 			break
 		}
 		if e != nil {
-			return binwake.Statement{}, fmt.Errorf("invalid verified Cosign output")
+			return binwake.Statement{}, "", fmt.Errorf("invalid verified Cosign output")
 		}
 		if strings.HasPrefix(strings.TrimSpace(string(raw)), "[") {
 			var items []dsse
 			if json.Unmarshal(raw, &items) != nil {
-				return binwake.Statement{}, fmt.Errorf("invalid verified Cosign envelopes")
+				return binwake.Statement{}, "", fmt.Errorf("invalid verified Cosign envelopes")
 			}
 			candidates = append(candidates, items...)
 		} else {
 			var item dsse
 			if json.Unmarshal(raw, &item) != nil {
-				return binwake.Statement{}, fmt.Errorf("invalid verified Cosign envelope")
+				return binwake.Statement{}, "", fmt.Errorf("invalid verified Cosign envelope")
 			}
 			candidates = append(candidates, item)
 		}
 		if len(candidates) > 64 {
-			return binwake.Statement{}, fmt.Errorf("too many verified Cosign attestations")
+			return binwake.Statement{}, "", fmt.Errorf("too many verified Cosign attestations")
 		}
 	}
 	for _, env := range candidates {
@@ -121,8 +186,8 @@ func verifyCosignPayloads(b []byte, p binwake.VerificationPolicy) (binwake.State
 			continue
 		}
 		if s, e := binwake.VerifyStatement(s, p); e == nil {
-			return s, nil
+			return s, fmt.Sprintf("sha256:%x", sha256.Sum256(env.Payload)), nil
 		}
 	}
-	return binwake.Statement{}, fmt.Errorf("no verified Cosign predicate satisfies Binwake policy")
+	return binwake.Statement{}, "", fmt.Errorf("no verified Cosign predicate satisfies Binwake policy")
 }

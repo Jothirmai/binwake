@@ -73,6 +73,12 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 		if o.Deployment != nil {
 			r.Checks = append(r.Checks, "deployment-context", "pod-spec-contract")
 			r.ContractHash = o.Deployment.Hash
+			if o.Deployment.HasExecHooks() {
+				r.Checks = append(r.Checks, "deployment-exec-hooks")
+			}
+			if o.Deployment.context != nil {
+				r.Checks = append(r.Checks, "external-context")
+			}
 		}
 		if o.ShellDelegation {
 			r.Checks = append(r.Checks, "shell-delegation")
@@ -86,6 +92,9 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 		required, _ := o.required()
 		r.applyRequired(required)
 		r.finish()
+		if o.Deployment != nil && o.Deployment.context != nil && o.Deployment.context.sensitive {
+			redactContextResult(&r)
+		}
 		return r
 	}
 	if err := o.Validate(); err != nil {
@@ -366,9 +375,18 @@ func (s *scanner) image(img v1.Image, digest v1.Hash, size int64, expected *v1.P
 			s.add(r)
 			return
 		}
+		if fail := s.o.Deployment.overlay(f); fail != nil {
+			r.Status = fail.status
+			r.Findings = append(r.Findings, fail.finding)
+			s.add(r)
+			return
+		}
 	}
 	f.recordAccess = s.o.Permissions || s.o.Deployment != nil
 	f.check(&cfg, strings.TrimPrefix(p, "linux/"), s.o.Command, &r)
+	if r.Status == Pass && s.o.Deployment != nil {
+		s.o.Deployment.checkHooks(f, &cfg, strings.TrimPrefix(p, "linux/"), &r)
+	}
 	if r.Status == Pass && (s.o.Plugins != "" || s.o.DiscoverPlugins) {
 		f.checkDeclaredPlugins(&cfg, strings.TrimPrefix(p, "linux/"), &r)
 	}
