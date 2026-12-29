@@ -1,8 +1,8 @@
 # Startup contract validation
 
-This development candidate is evaluated against the seven-phase
+The seven-phase implementation included in v2.0.0 was evaluated against the
 [contract guide](startup-contract.md). It is not a substitute for
-native runtime smoke tests. The published v1 release is unchanged.
+native runtime smoke tests. The following evidence records the development validation.
 
 ## Checks and reproduction
 

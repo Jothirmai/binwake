@@ -1,6 +1,6 @@
 # Startup compatibility contract
 
-Development candidate. The published v1 release is unchanged. See the [production-readiness extension](production-readiness.md) for the newer canonical deployment binding, strict admission, lifecycle, persistent cache, runtime and architecture options. This guide describes the original seven-phase interfaces; use the extension where behavior differs. Binwake does
+Included in the v2.0.0 release. See the [production-readiness extension](production-readiness.md) for the newer canonical deployment binding, strict admission, lifecycle, persistent cache, runtime and architecture options. This guide describes the original seven-phase interfaces; use the extension where behavior differs. Binwake does
 not execute the inspected image, emulate CPU instructions, or guarantee that
 an application will boot. A PASS establishes only the selected static contract;
 INCONCLUSIVE (exit 2) blocks a strict gate. FAIL (exit 1) indicates a

@@ -1,5 +1,5 @@
 name: Binwake
-description: Check native Linux container startup compatibility without running the image.
+description: Daemonless container startup, ABI, architecture and OCI policy validation before deployment.
 branding:
   icon: check-circle
   color: blue

@@ -1,8 +1,7 @@
 # CI integrations
 
 Use the versioned candidate binary from a reviewed source commit or a
-verified release archive. The development features are not part of the
-published v1 Marketplace release. Keep existing runtime smoke tests.
+verified release archive. The additional features are included in v2.0.0 and remain opt-in. Keep existing runtime smoke tests.
 
 All examples assume an authorized, digest-pinned image in `IMAGE`, a
 protected CI configuration, a Linux runner, and a versioned `binwake` on

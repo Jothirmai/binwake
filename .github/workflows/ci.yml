@@ -313,4 +313,6 @@ jobs:
           bash scripts/build-release.sh "$version"
           (cd dist && sha256sum -c checksums.txt)
           # Create the tag at the exact commit that passed both jobs.
-          gh release create "$version" dist/*.tar.gz dist/checksums.txt --target "$GITHUB_SHA" --generate-notes
+          notes=(--generate-notes)
+          if [[ -f "docs/releases/$version.md" ]]; then notes=(--notes-file "docs/releases/$version.md"); fi
+          gh release create "$version" dist/*.tar.gz dist/checksums.txt --target "$GITHUB_SHA" --title "Binwake $version" "${notes[@]}"
