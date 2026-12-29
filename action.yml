@@ -6,7 +6,17 @@ branding:
 inputs:
   image:
     description: Registry image reference to inspect (prefer immutable digest).
-    required: true
+    required: false
+    default: ''
+  oci-archive:
+    description: Local uncompressed OCI image layout tarball (instead of image).
+    default: ''
+  max-archive-bytes:
+    description: Optional total OCI archive byte budget.
+    default: ''
+  cyclonedx:
+    description: Export observed startup inventory as incomplete CycloneDX 1.6.
+    default: 'false'
   release-version:
     description: Optional exact release version to use instead of compiling source.
     default: ''
@@ -110,6 +120,9 @@ outputs:
   sarif:
     description: Absolute path to SARIF report.
     value: ${{ steps.scan.outputs.sarif }}
+  cyclonedx:
+    description: Absolute path to optional CycloneDX startup inventory.
+    value: ${{ steps.scan.outputs.cyclonedx }}
   exit-code:
     description: '0 pass, 1 confirmed failure, 2 incomplete'
     value: ${{ steps.scan.outputs.exit-code }}
@@ -133,6 +146,9 @@ runs:
         BINWAKE_ARM64_TARGET: ${{ inputs.arm64-target }}
         BINWAKE_STRICT_BINDING: ${{ inputs.strict-binding }}
         BINWAKE_DISCOVER_PLUGINS: ${{ inputs.discover-plugins }}
+        BINWAKE_OCI_ARCHIVE: ${{ inputs.oci-archive }}
+        BINWAKE_MAX_ARCHIVE_BYTES: ${{ inputs.max-archive-bytes }}
+        BINWAKE_CYCLONEDX: ${{ inputs.cyclonedx }}
         BINWAKE_IMAGE: ${{ inputs.image }}
         BINWAKE_PLATFORM: ${{ inputs.platform }}
         BINWAKE_COMMAND: ${{ inputs.command }}
@@ -219,8 +235,20 @@ runs:
         if [[ -n "${BINWAKE_MAX_UNCOMPRESSED:-}" ]]; then args+=(--max-uncompressed "$BINWAKE_MAX_UNCOMPRESSED"); fi
         if [[ -n "${BINWAKE_MAX_ENTRIES:-}" ]]; then args+=(--max-entries "$BINWAKE_MAX_ENTRIES"); fi
         if [[ -n "${BINWAKE_MAX_IMAGES:-}" ]]; then args+=(--max-images "$BINWAKE_MAX_IMAGES"); fi
+        if [[ -n "$BINWAKE_IMAGE" && -z "$BINWAKE_OCI_ARCHIVE" ]]; then
+          [[ -z "$BINWAKE_MAX_ARCHIVE_BYTES" ]] || { echo "max-archive-bytes requires oci-archive" >&2; exit 2; }
+          args+=(-- "$BINWAKE_IMAGE")
+        elif [[ -z "$BINWAKE_IMAGE" && -n "$BINWAKE_OCI_ARCHIVE" ]]; then
+          oci_archive="$BINWAKE_OCI_ARCHIVE"
+          [[ "$oci_archive" == /* ]] || oci_archive="$GITHUB_WORKSPACE/$oci_archive"
+          args+=(--oci-archive "$oci_archive")
+          if [[ -n "$BINWAKE_MAX_ARCHIVE_BYTES" ]]; then args+=(--max-archive-bytes "$BINWAKE_MAX_ARCHIVE_BYTES"); fi
+        else
+          echo "select exactly one image or oci-archive" >&2; exit 2
+        fi
+        case "$BINWAKE_CYCLONEDX" in true|false);; *) echo "cyclonedx must be true or false" >&2; exit 2;; esac
         set +e
-        "$binary" "${args[@]}" -- "$BINWAKE_IMAGE" > "$report"
+        "$binary" "${args[@]}" > "$report"
         status=$?
         set -e
         cat "$report"
@@ -230,6 +258,11 @@ runs:
         "$binary" render --report "$report" --format junit > "$junit"
         "$binary" render --report "$report" --format sarif > "$sarif"
         printf 'junit=%s\nsarif=%s\n' "$junit" "$sarif" >> "$GITHUB_OUTPUT"
+        if [[ "$BINWAKE_CYCLONEDX" == true ]]; then
+          cdx="$work/startup.cdx.json"
+          "$binary" render --report "$report" --format cyclonedx > "$cdx"
+          printf 'cyclonedx=%s\n' "$cdx" >> "$GITHUB_OUTPUT"
+        fi
         python3 - "$report" <<'PY'
         import json, os, re, sys
         data=json.load(open(sys.argv[1]))

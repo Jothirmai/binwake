@@ -88,3 +88,44 @@ func TestRuntimeVolumeGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestCrossPlatformRuntimeCannotClaimNative(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	r := binwake.Report{RootDigest: digest, PolicyHash: digest}
+	started := false
+	call := func(_ context.Context, args ...string) ([]byte, error) {
+		joined := strings.Join(args, " ")
+		switch args[0] {
+		case "info":
+			return []byte("linux/x86_64"), nil
+		case "image":
+			if strings.Contains(joined, "RepoDigests") {
+				return []byte(`["registry.invalid/x@` + digest + `"]`), nil
+			}
+			if strings.Contains(joined, "Config.Volumes") {
+				return []byte("null"), nil
+			}
+			return []byte("linux/arm64"), nil
+		case "create", "rm":
+			return nil, nil
+		case "start":
+			started = true
+			return nil, nil
+		case "inspect":
+			if strings.Contains(joined, ".Mounts") {
+				return []byte("[]"), nil
+			}
+			return []byte(`{"Status":"exited","ExitCode":0}`), nil
+		}
+		return nil, errors.New("unexpected call")
+	}
+	img := "registry.invalid/x@" + digest
+	no := runRuntime(context.Background(), call, img, "linux/arm64", "exit", 0, r, false)
+	if started || no.Status != binwake.Unknown {
+		t.Fatalf("%+v", no)
+	}
+	yes := runRuntime(context.Background(), call, img, "linux/arm64", "exit", 0, r, true)
+	if !started || yes.Status != binwake.Pass || yes.Execution != "cross-platform" || yes.Report == nil || strings.Join(yes.Report.Checks, ",") != "cross-platform-runtime-exit" || yes.Report.PolicyHash == r.PolicyHash {
+		t.Fatalf("%+v", yes)
+	}
+}

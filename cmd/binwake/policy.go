@@ -20,26 +20,28 @@ import (
 // signing keys, filesystem cache paths and executable choices remain CLI
 // configuration. All selected flags are included in the resulting policy hash.
 type scanPolicy struct {
-	Platform         string `json:"platform"`
-	RequirePlatforms string `json:"require_platforms"`
-	Command          string `json:"command"`
-	Dependencies     bool   `json:"dependencies"`
-	ABI              bool   `json:"abi"`
-	AMD64Level       int    `json:"amd64_level"`
-	TargetKernel     string `json:"target_kernel"`
-	ARM64Target      string `json:"arm64_target"`
-	StrictBinding    bool   `json:"strict_binding"`
-	DiscoverPlugins  bool   `json:"discover_plugins"`
-	Plugins          string `json:"plugins"`
-	PluginLoader     string `json:"plugin_loader"`
-	Scope            string `json:"scope"`
-	ArchiveStrict    bool   `json:"strict_archive_architecture"`
-	Permissions      bool   `json:"permissions"`
-	ShellDelegation  bool   `json:"shell_delegation"`
-	MaxCompressed    int64  `json:"max_compressed"`
-	MaxUncompressed  int64  `json:"max_uncompressed"`
-	MaxEntries       int    `json:"max_entries"`
-	MaxImages        int    `json:"max_images"`
+	Assertions               []binwake.ImageAssertion `json:"assertions"`
+	MaxDiscardedPayloadBytes *int64                   `json:"max_discarded_payload_bytes"`
+	Platform                 string                   `json:"platform"`
+	RequirePlatforms         string                   `json:"require_platforms"`
+	Command                  string                   `json:"command"`
+	Dependencies             bool                     `json:"dependencies"`
+	ABI                      bool                     `json:"abi"`
+	AMD64Level               int                      `json:"amd64_level"`
+	TargetKernel             string                   `json:"target_kernel"`
+	ARM64Target              string                   `json:"arm64_target"`
+	StrictBinding            bool                     `json:"strict_binding"`
+	DiscoverPlugins          bool                     `json:"discover_plugins"`
+	Plugins                  string                   `json:"plugins"`
+	PluginLoader             string                   `json:"plugin_loader"`
+	Scope                    string                   `json:"scope"`
+	ArchiveStrict            bool                     `json:"strict_archive_architecture"`
+	Permissions              bool                     `json:"permissions"`
+	ShellDelegation          bool                     `json:"shell_delegation"`
+	MaxCompressed            int64                    `json:"max_compressed"`
+	MaxUncompressed          int64                    `json:"max_uncompressed"`
+	MaxEntries               int                      `json:"max_entries"`
+	MaxImages                int                      `json:"max_images"`
 }
 
 func loadScanPolicy(path string) (binwake.Options, error) {
@@ -61,6 +63,8 @@ func loadScanPolicy(path string) (binwake.Options, error) {
 	if e = dec.Decode(&extra); e != io.EOF {
 		return o, fmt.Errorf("invalid trailing policy data")
 	}
+	o.Assertions = p.Assertions
+	o.MaxDiscardedPayloadBytes = p.MaxDiscardedPayloadBytes
 	o.Platform = p.Platform
 	o.RequirePlatforms = p.RequirePlatforms
 	o.Command = p.Command

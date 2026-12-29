@@ -38,14 +38,15 @@ type Step struct {
 	Process      string `json:"process,omitempty"`
 }
 type Result struct {
-	Platform          string    `json:"platform"`
-	Digest            string    `json:"digest,omitempty"`
-	Status            Status    `json:"status"`
-	Startup           string    `json:"startup,omitempty"`
-	Findings          []Finding `json:"findings"`
-	Chain             []Step    `json:"chain,omitempty"`
-	CompressedBytes   int64     `json:"compressed_bytes,omitempty"`
-	UncompressedBytes int64     `json:"uncompressed_bytes,omitempty"`
+	Platform          string           `json:"platform"`
+	Digest            string           `json:"digest,omitempty"`
+	Status            Status           `json:"status"`
+	Startup           string           `json:"startup,omitempty"`
+	Findings          []Finding        `json:"findings"`
+	Chain             []Step           `json:"chain,omitempty"`
+	CompressedBytes   int64            `json:"compressed_bytes,omitempty"`
+	UncompressedBytes int64            `json:"uncompressed_bytes,omitempty"`
+	LayerAccounting   *LayerAccounting `json:"layer_accounting,omitempty"`
 }
 type Report struct {
 	ToolVersion       string   `json:"tool_version,omitempty"`
@@ -56,6 +57,7 @@ type Report struct {
 	Results           []Result `json:"results"`
 	RequiredPlatforms []string `json:"required_platforms,omitempty"`
 	PolicyHash        string   `json:"policy_hash,omitempty"`
+	CommandOverride   string   `json:"command_override,omitempty"`
 	ContractHash      string   `json:"contract_hash,omitempty"`
 	Checks            []string `json:"checks,omitempty"`
 }
@@ -105,36 +107,44 @@ func result(p, d string, s Status, code, msg string) Result {
 }
 
 type Options struct {
-	Platform         string // "all", "linux/amd64", or "linux/arm64"
-	Command          string // optional literal executable override (no shell)
-	MaxCompressed    int64
-	MaxUncompressed  int64
-	MaxEntries       int
-	MaxImages        int
-	ABI              bool             // opt-in dynamic symbol inventory and declared CPU requirements
-	TargetKernel     string           `json:",omitempty"` // declared minimum kernel for legacy loader cache selection
-	ARM64Target      string           // declared ARM64 Go ISA and optional features
-	StrictBinding    bool             // fail closed when candidate symbol types/COPY sizes disagree
-	DiscoverPlugins  bool             // discover language-specific native plugin objects
-	AMD64Level       int              // declared target ISA level (1-4; zero means unspecified)
-	Plugins          string           // comma-separated declared plugin objects
-	PluginLoader     string           // explicit loader path for independent plugin model
-	ArchiveStrict    bool             // require every JAR member to match target, including fat JARs
-	Scope            string           // comma-separated absolute directories or paths
-	Permissions      bool             // check explicit numeric launch identity
-	Deployment       *Deployment      // optional normalized workload launch context
-	Parallel         int              // maximum concurrent platform scans (1-4)
-	DiskCache        *PersistentCache `json:"-"` // verified compressed blobs; never trusted metadata
-	Cache            *LayerCache      // bounded per-scan verified layer metadata cache
-	Dependencies     bool             // opt-in static DT_NEEDED validation
-	ShellDelegation  bool             // opt-in literal shell delegation
-	RequirePlatforms string           // comma-separated native platforms
+	Platform                 string // "all", "linux/amd64", or "linux/arm64"
+	Command                  string // optional literal executable override (no shell)
+	MaxCompressed            int64
+	MaxUncompressed          int64
+	MaxEntries               int
+	MaxImages                int
+	ABI                      bool             // opt-in dynamic symbol inventory and declared CPU requirements
+	TargetKernel             string           `json:",omitempty"` // declared minimum kernel for legacy loader cache selection
+	ARM64Target              string           // declared ARM64 Go ISA and optional features
+	StrictBinding            bool             // fail closed when candidate symbol types/COPY sizes disagree
+	DiscoverPlugins          bool             // discover language-specific native plugin objects
+	AMD64Level               int              // declared target ISA level (1-4; zero means unspecified)
+	Plugins                  string           // comma-separated declared plugin objects
+	PluginLoader             string           // explicit loader path for independent plugin model
+	ArchiveStrict            bool             // require every JAR member to match target, including fat JARs
+	Scope                    string           // comma-separated absolute directories or paths
+	Permissions              bool             // check explicit numeric launch identity
+	Deployment               *Deployment      // optional normalized workload launch context
+	Parallel                 int              // maximum concurrent platform scans (1-4)
+	DiskCache                *PersistentCache `json:"-"` // verified compressed blobs; never trusted metadata
+	Cache                    *LayerCache      // bounded per-scan verified layer metadata cache
+	Dependencies             bool             // opt-in static DT_NEEDED validation
+	ShellDelegation          bool             // opt-in literal shell delegation
+	RequirePlatforms         string           // comma-separated native platforms
+	Assertions               []ImageAssertion `json:",omitempty"`
+	MaxDiscardedPayloadBytes *int64           `json:",omitempty"`
 }
 
 func DefaultOptions() Options {
 	return Options{Platform: "all", MaxCompressed: 512 << 20, MaxUncompressed: 2 << 30, MaxEntries: 250000, MaxImages: 32, Parallel: 1}
 }
 func (o Options) Validate() error {
+	if err := validateAssertions(o.Assertions); err != nil {
+		return err
+	}
+	if o.MaxDiscardedPayloadBytes != nil && (*o.MaxDiscardedPayloadBytes < 0 || *o.MaxDiscardedPayloadBytes > 64<<30) {
+		return errors.New("invalid discarded payload byte budget")
+	}
 	if o.Platform != "all" && !supported(o.Platform) {
 		return errors.New("platform must be all or an explicitly supported Linux platform")
 	}

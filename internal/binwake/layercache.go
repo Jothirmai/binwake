@@ -35,7 +35,7 @@ func (c *LayerCache) read(ctx context.Context, img v1.Image, desc v1.Descriptor,
 	if err := ctx.Err(); err != nil {
 		return nil, 0, err
 	}
-	key := fmt.Sprintf("%s/%d/%s/%s/%t/%t/%t/%t", desc.Digest, desc.Size, desc.MediaType, diff, o.Dependencies, o.ShellDelegation, o.ABI, o.Scope != "")
+	key := fmt.Sprintf("%s/%d/%s/%s/%t/%t/%t/%t/%t", desc.Digest, desc.Size, desc.MediaType, diff, o.Dependencies, o.ShellDelegation, o.ABI, o.Scope != "", o.hashAllFiles())
 	c.mu.Lock()
 	x, ok := c.entries[key]
 	if ok {

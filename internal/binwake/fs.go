@@ -9,6 +9,8 @@ import (
 )
 
 type node struct {
+	size          int64
+	payloadLayer  int
 	secureExec    bool
 	uid, gid      int
 	acl           bool

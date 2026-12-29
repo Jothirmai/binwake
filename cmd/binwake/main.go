@@ -18,7 +18,7 @@ import (
 var version = "dev"
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "Binwake — native container startup validation\n\nUsage:\n  binwake check [options] IMAGE\n  binwake check [options] --layout DIRECTORY\n  binwake compare --baseline REPORT --candidate REPORT\n  binwake attest --report REPORT --key PRIVATE.pem\n  binwake predicate --report REPORT\n  binwake verify --attestation FILE --key PUBLIC.pem --digest DIGEST --policy-hash HASH --platforms LIST --checks LIST\n  binwake batch --refs FILE [--policy-file FILE]\n  binwake workload --deployment FILE\n  binwake runtime --trusted-image --image IMAGE --report REPORT --platform PLATFORM\n  binwake publish --image IMAGE --attestation FILE --key PUBLIC.pem\n  binwake discover --image IMAGE\n  binwake admission --policy FILE --key PUBLIC.pem [--request FILE | --tls-cert FILE --tls-key FILE]\n  binwake render --report REPORT --format junit|sarif\n  binwake version\n\nOptions go before IMAGE. Exit codes: 0 pass, 1 definite failure, 2 incomplete/usage.")
+	fmt.Fprintln(w, "Binwake — native container startup validation\n\nUsage:\n  binwake check [options] IMAGE\n  binwake check [options] --layout DIRECTORY\n  binwake check [options] --oci-archive FILE\n  binwake compare --baseline REPORT --candidate REPORT\n  binwake attest --report REPORT --key PRIVATE.pem\n  binwake predicate --report REPORT\n  binwake verify --attestation FILE --key PUBLIC.pem --digest DIGEST --policy-hash HASH --platforms LIST --checks LIST\n  binwake batch --refs FILE [--policy-file FILE]\n  binwake workload --deployment FILE\n  binwake runtime --trusted-image --image IMAGE --report REPORT --platform PLATFORM\n  binwake publish --image IMAGE --attestation FILE --key PUBLIC.pem\n  binwake discover --image IMAGE\n  binwake admission --policy FILE --key PUBLIC.pem [--request FILE | --tls-cert FILE --tls-key FILE]\n  binwake render --report REPORT --format junit|sarif|cyclonedx\n  binwake version\n\nOptions go before IMAGE. Exit codes: 0 pass, 1 definite failure, 2 incomplete/usage.")
 }
 func safe(s string) string {
 	return strings.Map(func(r rune) rune {
@@ -32,6 +32,9 @@ func textReport(w io.Writer, r binwake.Report) {
 	fmt.Fprintf(w, "%s  %s  %s\n", r.Status, safe(r.Image), safe(r.RootDigest))
 	for _, x := range r.Results {
 		fmt.Fprintf(w, "  %s  %s  %s\n", x.Status, safe(x.Platform), safe(x.Digest))
+		if x.LayerAccounting != nil {
+			fmt.Fprintf(w, "    regular-file payload: %d bytes; retained: %d; discarded: %d\n", x.LayerAccounting.PayloadBytes, x.LayerAccounting.VisiblePayloadBytes, x.LayerAccounting.DiscardedPayloadBytes)
+		}
 		if x.Startup != "" {
 			fmt.Fprintf(w, "    startup: %s\n", safe(x.Startup))
 		}
@@ -127,8 +130,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	baselineLayout := flags.String("baseline-layout", "", "compare against local baseline layout (JSON comparison output)")
 	flags.BoolVar(&o.Dependencies, "dependencies", o.Dependencies, "also inspect bounded ELF shared-library dependency chains")
 	flags.StringVar(&o.Command, "command", o.Command, "literal executable override (no shell expansion)")
-	f := flags.String("format", "text", "text, json, junit or sarif")
+	f := flags.String("format", "text", "text, json, junit, sarif or cyclonedx")
 	l := flags.String("layout", "", "read a local OCI image layout directory")
+	archive := flags.String("oci-archive", "", "read an uncompressed OCI layout tarball")
+	archiveBytes := flags.Int64("max-archive-bytes", 4<<30, "total OCI archive byte budget")
 	timeout := flags.Duration("timeout", 3*time.Minute, "overall inspection timeout")
 	flags.Int64Var(&o.MaxCompressed, "max-compressed", o.MaxCompressed, "compressed byte budget per image")
 	flags.Int64Var(&o.MaxUncompressed, "max-uncompressed", o.MaxUncompressed, "uncompressed byte budget per image")
@@ -140,7 +145,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return 2
 	}
-	if (*l == "" && flags.NArg() != 1) || (*l != "" && flags.NArg() != 0) || (*f != "text" && *f != "json" && *f != "junit" && *f != "sarif") || *timeout <= 0 || *timeout > time.Hour {
+	if (*l == "" && *archive == "" && flags.NArg() != 1) || ((*l != "" || *archive != "") && flags.NArg() != 0) || (*l != "" && *archive != "") || (*f != "text" && *f != "json" && *f != "junit" && *f != "sarif" && *f != "cyclonedx") || *timeout <= 0 || *timeout > time.Hour {
 		usage(stderr)
 		return 2
 	}
@@ -209,9 +214,15 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if flags.NArg() == 1 {
 		ref = flags.Arg(0)
 	}
+	scanCandidate := func() binwake.Report {
+		if *archive != "" {
+			return binwake.ScanArchive(ctx, *archive, *archiveBytes, o)
+		}
+		return binwake.Scan(ctx, ref, *l, o)
+	}
 	if *baseline != "" || *baselineLayout != "" {
 		a := binwake.Scan(ctx, *baseline, *baselineLayout, o)
-		b := binwake.Scan(ctx, ref, *l, o)
+		b := scanCandidate()
 		a.ToolVersion = version
 		b.ToolVersion = version
 		c := binwake.Compare(a, b)
@@ -230,7 +241,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		return (binwake.Report{Status: c.Status}).ExitCode()
 	}
-	r := binwake.Scan(ctx, ref, *l, o)
+	r := scanCandidate()
 	r.ToolVersion = version
 	if *f == "json" {
 		e := json.NewEncoder(stdout)
@@ -241,6 +252,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	} else if *f == "junit" {
 		if err := binwake.WriteJUnit(stdout, r); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+	} else if *f == "cyclonedx" {
+		if err := binwake.WriteCycloneDX(stdout, r); err != nil {
 			fmt.Fprintln(stderr, err)
 			return 2
 		}

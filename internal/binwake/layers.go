@@ -75,6 +75,7 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 	rh := sha256.New()
 	uncompressed := io.TeeReader(limit, rh)
 	tr := tar.NewReader(uncompressed)
+	hashAll := o.hashAllFiles()
 	for {
 		h, e := tr.Next()
 		if e == io.EOF {
@@ -131,6 +132,7 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 		switch h.Typeflag {
 		case tar.TypeReg, tar.TypeRegA:
 			n.kind = tar.TypeReg
+			n.size = h.Size
 			if h.Size < 0 || h.Size > maxRaw {
 				return nil, 0, fmt.Errorf("file size exceeds inspection limit")
 			}
@@ -213,7 +215,7 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 			}
 			// Hash startup candidates to provide exact reproducible evidence.
 			// For other files, tar.Next drains the remainder without retaining it.
-			if n.exe.format != "unknown" || n.mode&0111 != 0 {
+			if n.exe.format != "unknown" || n.mode&0111 != 0 || hashAll {
 				hh := sha256.New()
 				_, _ = hh.Write(head)
 				if _, e = io.Copy(hh, tr); e != nil {
@@ -276,6 +278,7 @@ func loadFS(ctx context.Context, img v1.Image, m *v1.Manifest, cfg *v1.ConfigFil
 		metadataLeft = &metadataBudget
 	}
 	count := 0
+	var accounting LayerAccounting
 	for i, d := range m.Layers {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -303,9 +306,38 @@ func loadFS(ctx context.Context, img v1.Image, m *v1.Manifest, cfg *v1.ConfigFil
 		r.CompressedBytes += d.Size
 		r.UncompressedBytes += n
 		count += len(entries)
+		if o.MaxDiscardedPayloadBytes != nil {
+			// Cached metadata may be reused for repeated descriptors; clone nodes
+			// per occurrence so hardlinks, not repeated layers, share identity.
+			copyEntries := append([]layerEntry(nil), entries...)
+			metric := LayerPayload{Digest: d.Digest.String(), CompressedBytes: d.Size, UncompressedBytes: n}
+			for j, e := range copyEntries {
+				if e.n != nil && e.n.kind == tar.TypeReg {
+					clone := *e.n
+					clone.payloadLayer = i
+					copyEntries[j].n = &clone
+					metric.PayloadBytes += clone.size
+				}
+			}
+			entries = copyEntries
+			accounting.Layers = append(accounting.Layers, metric)
+			accounting.PayloadBytes += metric.PayloadBytes
+		}
 		if err := fs.layer(entries); err != nil {
 			return nil, fmt.Errorf("layer %s: %w", d.Digest, err)
 		}
+	}
+	if o.MaxDiscardedPayloadBytes != nil {
+		seen := map[*node]bool{}
+		for _, n := range fs.nodes {
+			if n.kind == tar.TypeReg && !seen[n] {
+				seen[n] = true
+				accounting.VisiblePayloadBytes += n.size
+				accounting.Layers[n.payloadLayer].VisiblePayloadBytes += n.size
+			}
+		}
+		accounting.DiscardedPayloadBytes = accounting.PayloadBytes - accounting.VisiblePayloadBytes
+		r.LayerAccounting = &accounting
 	}
 	return fs, nil
 }

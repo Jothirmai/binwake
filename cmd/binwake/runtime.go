@@ -27,14 +27,15 @@ type runtimeState struct {
 	Health    *struct{ Status string }
 }
 type runtimeEvidence struct {
-	Image    string          `json:"image"`
-	Digest   string          `json:"digest"`
-	Platform string          `json:"platform"`
-	Mode     string          `json:"mode"`
-	Status   binwake.Status  `json:"status"`
-	ExitCode *int            `json:"exit_code,omitempty"`
-	Message  string          `json:"message"`
-	Report   *binwake.Report `json:"report,omitempty"`
+	Image     string          `json:"image"`
+	Digest    string          `json:"digest"`
+	Platform  string          `json:"platform"`
+	Mode      string          `json:"mode"`
+	Execution string          `json:"execution,omitempty"`
+	Status    binwake.Status  `json:"status"`
+	ExitCode  *int            `json:"exit_code,omitempty"`
+	Message   string          `json:"message"`
+	Report    *binwake.Report `json:"report,omitempty"`
 }
 type dockerRunner func(context.Context, ...string) ([]byte, error)
 
@@ -60,6 +61,10 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func runNative(ctx context.Context, call dockerRunner, image, platform, mode string, expected int, report binwake.Report) runtimeEvidence {
+	return runRuntime(ctx, call, image, platform, mode, expected, report, false)
+}
+
+func runRuntime(ctx context.Context, call dockerRunner, image, platform, mode string, expected int, report binwake.Report, allowCross bool) runtimeEvidence {
 	e := runtimeEvidence{Image: image, Digest: report.RootDigest, Platform: platform, Mode: mode, Status: binwake.Unknown}
 	unknown := func(msg string) runtimeEvidence { e.Message = msg; return e }
 	p, err := call(ctx, "info", "--format", "{{.OSType}}/{{.Architecture}}")
@@ -69,8 +74,12 @@ func runNative(ctx context.Context, call dockerRunner, image, platform, mode str
 	host := strings.TrimSpace(string(p))
 	host = strings.ReplaceAll(host, "x86_64", "amd64")
 	host = strings.ReplaceAll(host, "aarch64", "arm64")
+	e.Execution = "native"
 	if host != platform {
-		return unknown("Docker daemon architecture is not the declared native target")
+		if !allowCross || (host != "linux/amd64" && host != "linux/arm64") {
+			return unknown("Docker daemon architecture is not the declared native target")
+		}
+		e.Execution = "cross-platform"
 	}
 	p, err = call(ctx, "image", "inspect", "--format", "{{.Os}}/{{.Architecture}}", "--", image)
 	if err != nil || strings.TrimSpace(string(p)) != platform {
@@ -137,16 +146,16 @@ func runNative(ctx context.Context, call dockerRunner, image, platform, mode str
 			e.ExitCode = &exit
 			if mode == "exit" && exit == expected {
 				e.Status = binwake.Pass
-				e.Message = "Native isolated process returned the declared exit code"
+				e.Message = "Isolated process returned the declared exit code"
 			} else {
 				e.Status = binwake.Fail
-				e.Message = "Native process exited without satisfying the declared runtime check"
+				e.Message = "Process exited without satisfying the declared runtime check"
 			}
 			break
 		}
 		if mode == "health" && state.Running && state.Health != nil && state.Health.Status == "healthy" {
 			e.Status = binwake.Pass
-			e.Message = "Native isolated container reported healthy"
+			e.Message = "Isolated container reported healthy"
 			break
 		}
 		if mode == "health" && state.Health != nil && state.Health.Status == "unhealthy" {
@@ -161,11 +170,11 @@ func runNative(ctx context.Context, call dockerRunner, image, platform, mode str
 		}
 	}
 	if e.Status == binwake.Pass {
-		report.Checks = append(report.Checks, "native-runtime-"+mode)
+		report.Checks = append(report.Checks, e.Execution+"-runtime-"+mode)
 		// Explicitly bind the restricted profile and expectation to the policy.
 		// Duration is included by the caller, making this a distinct policy from
 		// purely static inspection. No claim is made about a live Kubernetes Pod.
-		binding := fmt.Sprintf("binwake-native-v2\x00%s\x00%s\x00%d", report.PolicyHash, mode, expected)
+		binding := fmt.Sprintf("binwake-%s-v2\x00%s\x00%s\x00%d", e.Execution, report.PolicyHash, mode, expected)
 		report.PolicyHash = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(binding)))
 		e.Report = &report
 	}
@@ -180,6 +189,7 @@ func runtimeCommand(args []string, out, errOut io.Writer) int {
 	mode := f.String("mode", "exit", "exit or health")
 	expected := f.Int("expect-exit", 0, "expected exit code (exit mode)")
 	timeout := f.Duration("timeout", 30*time.Second, "bounded runtime observation")
+	cross := f.Bool("allow-cross-platform", false, "allow explicitly configured cross-platform Docker execution, never count as native evidence")
 	trusted := f.Bool("trusted-image", false, "explicitly authorize running trusted image code on the native Docker daemon")
 	if f.Parse(args) != nil || f.NArg() != 0 || !*trusted || *timeout <= 0 || *timeout > 10*time.Minute || (*mode != "exit" && *mode != "health") || *expected < 0 || *expected > 255 || (*platform != "linux/amd64" && *platform != "linux/arm64") {
 		fmt.Fprintln(errOut, "runtime requires explicit trusted image authorization, native platform and bounded mode")
@@ -203,15 +213,15 @@ func runtimeCommand(args []string, out, errOut io.Writer) int {
 			count += 100
 		}
 	}
-	if !ok || len(digest) != 71 || digest != report.RootDigest || report.Status != binwake.Pass || report.ContractHash != "" || report.ToolVersion != version || count != 1 {
-		fmt.Fprintln(errOut, "runtime requires matching versioned, passing, digest-bound, single-platform image-only evidence")
+	if !ok || len(digest) != 71 || digest != report.RootDigest || report.Status != binwake.Pass || report.ContractHash != "" || report.CommandOverride != "" || report.ToolVersion != version || count != 1 {
+		fmt.Fprintln(errOut, "runtime requires matching versioned, passing, digest-bound, single-platform image-only evidence of the default command")
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, *timeout)
 	defer cancel()
-	e := runNative(ctx, dockerCall, *image, *platform, *mode, *expected, report)
+	e := runRuntime(ctx, dockerCall, *image, *platform, *mode, *expected, report, *cross)
 	if e.Report != nil {
 		e.Report.PolicyHash = fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(e.Report.PolicyHash+"\x00"+timeout.String())))
 	}

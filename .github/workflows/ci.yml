@@ -26,6 +26,7 @@ jobs:
       - run: go test ./internal/binwake -run '^$' -fuzz FuzzInspectABI -fuzztime 10s -parallel 2
       - run: go test ./internal/binwake -run '^$' -fuzz FuzzArchive -fuzztime 10s -parallel 2
       - run: go test ./internal/binwake -run '^$' -fuzz FuzzDeployment -fuzztime 10s -parallel 2
+      - run: go test ./internal/binwake -run '^$' -fuzz FuzzOCIArchive -fuzztime 10s -parallel 2
       - name: Build and verify native release executable
         run: |
           bash scripts/build-release.sh v0.0.0-ci
@@ -36,6 +37,7 @@ jobs:
           "$RUNNER_TEMP/release-smoke/binwake" version
           bash scripts/smoke-release.sh "$RUNNER_TEMP/release-smoke/binwake"
           bash scripts/smoke-contract.sh "$RUNNER_TEMP/release-smoke/binwake"
+          bash scripts/smoke-competitive.sh "$RUNNER_TEMP/release-smoke/binwake"
           BINWAKE_NATIVE_ORACLE=1 bash scripts/verify-native-elf.sh "$RUNNER_TEMP/release-smoke/binwake"
           bash scripts/verify-cpu-targets.sh "$RUNNER_TEMP/release-smoke/binwake"
           python3 scripts/benchmark-contract.py --binwake "$RUNNER_TEMP/release-smoke/binwake" --repeat 2 --output "$RUNNER_TEMP/contract-benchmark.json"
@@ -54,6 +56,34 @@ jobs:
           for i in {1..100}; do [[ -s "$address" ]] && break; kill -0 "$pid"; sleep 0.05; done
           [[ -s "$address" ]]
           echo "image=$(cat "$address")" >> "$GITHUB_OUTPUT"
+      - name: Prepare offline OCI artifact and image assertion policy
+        env:
+          FIXTURE: ${{ steps.registry.outputs.image }}
+        run: |
+          python3 scripts/export-fixture-oci.py "$FIXTURE" "$RUNNER_TEMP/fixture.oci.tar"
+          printf '%s\n' '{"assertions":[{"kind":"path-mode","target":"/app","value":"0755"}],"max_discarded_payload_bytes":0}' > "$RUNNER_TEMP/assertions.json"
+      - name: Offline artifact assertions and inventory
+        id: offline
+        uses: ./
+        with:
+          oci-archive: ${{ runner.temp }}/fixture.oci.tar
+          max-archive-bytes: '1048576'
+          policy-file: ${{ runner.temp }}/assertions.json
+          cyclonedx: 'true'
+      - name: Verify offline Action outputs
+        env:
+          REPORT: ${{ steps.offline.outputs.report }}
+          INVENTORY: ${{ steps.offline.outputs.cyclonedx }}
+          EXIT_CODE: ${{ steps.offline.outputs.exit-code }}
+        run: |
+          python3 - "$REPORT" "$INVENTORY" "$EXIT_CODE" <<'PY'
+          import json,sys
+          r,c=[json.load(open(p)) for p in sys.argv[1:3]]
+          assert sys.argv[3]=="0" and r["status"]=="PASS" and r["image"].startswith("oci-archive:")
+          assert r["results"][0]["layer_accounting"]["discarded_payload_bytes"]==0
+          assert "image-assertions" in r["checks"] and "layer-payload-budget" in r["checks"]
+          assert c["compositions"][0]["aggregate"]=="incomplete" and any(x["type"]=="file" for x in c["components"])
+          PY
       - name: Compatible image
         id: pass
         uses: ./

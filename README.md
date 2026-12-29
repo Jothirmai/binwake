@@ -246,3 +246,5 @@ License: Apache-2.0.
 ### Production-readiness development extension
 
 See [production-readiness](docs/production-readiness.md) for canonical deployment-bound admission, signed evidence lifecycle, OCI referrers, optional native runtime evidence, persistent verified cache, additional architecture headers, policy/batch commands, verified release installation and corpus tooling. These are development features, not the published Marketplace release.
+
+New optional image assertions, OCI archive input, layer-payload gate, CycloneDX startup inventory, and cross-platform runtime evidence: see [competitive coverage](docs/competitive-validation.md).

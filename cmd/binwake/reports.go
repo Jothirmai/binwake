@@ -54,7 +54,7 @@ func reportCommand(args []string, out, errOut io.Writer) int {
 	switch args[0] {
 	case "render":
 		p := f.String("report", "", "JSON report")
-		format := f.String("format", "", "junit or sarif")
+		format := f.String("format", "", "junit, sarif or cyclonedx")
 		if !parse() {
 			return 2
 		}
@@ -68,8 +68,10 @@ func reportCommand(args []string, out, errOut io.Writer) int {
 			e = binwake.WriteJUnit(out, r)
 		case "sarif":
 			e = binwake.WriteSARIF(out, r)
+		case "cyclonedx":
+			e = binwake.WriteCycloneDX(out, r)
 		default:
-			return fail(fmt.Errorf("format must be junit or sarif"))
+			return fail(fmt.Errorf("format must be junit, sarif or cyclonedx"))
 		}
 		if e != nil {
 			return fail(e)

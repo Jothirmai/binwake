@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ type scanner struct {
 	visited   int
 	exhausted bool
 	jobs      []imageTask
+	layoutDir string
 }
 
 // Scan accepts a normal registry image reference or an OCI layout directory.
@@ -34,7 +36,7 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 	if layoutDir != "" {
 		label = "oci-layout:" + layoutDir
 	}
-	r := Report{SchemaVersion: 1, Image: label, Results: []Result{}}
+	r := Report{SchemaVersion: 1, Image: label, Results: []Result{}, CommandOverride: o.Command}
 	// Hash semantic check options; execution strategy/cache do not affect policy.
 	policy := o
 	policy.Cache = nil
@@ -43,9 +45,15 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 	policy.Deployment = nil
 	policyBytes, _ := json.Marshal(policy)
 	r.PolicyHash = shaBytes(policyBytes)
-	s := scanner{ctx: ctx, o: o, report: &r}
-	if o.Dependencies || o.ShellDelegation || o.RequirePlatforms != "" || o.Scope != "" || o.Permissions || o.Deployment != nil {
+	s := scanner{ctx: ctx, o: o, report: &r, layoutDir: layoutDir}
+	if o.Dependencies || o.ShellDelegation || o.RequirePlatforms != "" || o.Scope != "" || o.Permissions || o.Deployment != nil || len(o.Assertions) > 0 || o.MaxDiscardedPayloadBytes != nil {
 		r.Checks = []string{"startup"}
+		if len(o.Assertions) > 0 {
+			r.Checks = append(r.Checks, "image-assertions")
+		}
+		if o.MaxDiscardedPayloadBytes != nil {
+			r.Checks = append(r.Checks, "layer-payload-budget")
+		}
 		if o.Dependencies {
 			r.Checks = append(r.Checks, "dependencies", "gnu-versions")
 		}
@@ -102,6 +110,13 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 		return finish()
 	}
 	if layoutDir != "" {
+		// Reject oversized or nonregular local index metadata before the
+		// OCI library reads it into memory.
+		st, statErr := os.Lstat(filepath.Join(layoutDir, "index.json"))
+		if statErr != nil || !st.Mode().IsRegular() || st.Size() > maxManifestSize {
+			s.error("", "", fmt.Errorf("local OCI index metadata is unavailable or exceeds size limit"))
+			return finish()
+		}
 		p, err := layout.FromPath(filepath.Clean(layoutDir))
 		if err != nil {
 			s.error("", "", err)
@@ -258,6 +273,12 @@ func (s *scanner) index(idx v1.ImageIndex, digest v1.Hash, size int64, depth int
 			s.add(result(p, d.Digest.String(), Unknown, "EXTERNAL_DESCRIPTOR", "External descriptor URLs are not followed."))
 			continue
 		}
+		if s.layoutDir != "" && (d.MediaType.IsIndex() || d.MediaType.IsImage()) {
+			if err := s.checkLocalMetadata(d); err != nil {
+				s.error(p, d.Digest.String(), err)
+				continue
+			}
+		}
 		if d.MediaType.IsIndex() {
 			child, e := idx.ImageIndex(d.Digest)
 			if e != nil {
@@ -316,6 +337,12 @@ func (s *scanner) image(img v1.Image, digest v1.Hash, size int64, expected *v1.P
 		s.error(p, d, fmt.Errorf("config size outside inspection limit"))
 		return
 	}
+	if s.layoutDir != "" {
+		if err := s.checkLocalMetadata(m.Config); err != nil {
+			s.error(p, d, err)
+			return
+		}
+	}
 	b, err := img.RawConfigFile()
 	if err != nil {
 		s.error(p, d, err)
@@ -358,7 +385,7 @@ func (s *scanner) image(img v1.Image, digest v1.Hash, size int64, expected *v1.P
 			return
 		}
 	}
-	if s.o.Deployment == nil && s.o.Command == "" && len(cfg.Config.Entrypoint) == 0 && len(cfg.Config.Cmd) == 0 {
+	if s.o.Deployment == nil && s.o.Command == "" && len(cfg.Config.Entrypoint) == 0 && len(cfg.Config.Cmd) == 0 && len(s.o.Assertions) == 0 && s.o.MaxDiscardedPayloadBytes == nil {
 		s.add(result(p, d, Unknown, "NO_STARTUP", "Image has no default command; use --command."))
 		return
 	}
@@ -368,16 +395,23 @@ func (s *scanner) image(img v1.Image, digest v1.Hash, size int64, expected *v1.P
 		s.add(r)
 		return
 	}
+	assertionStatus, assertionFindings := f.assertImage(&cfg, s.o.Assertions)
+	if r.LayerAccounting != nil && r.LayerAccounting.DiscardedPayloadBytes > *s.o.MaxDiscardedPayloadBytes {
+		assertionStatus = Fail
+		assertionFindings = append(assertionFindings, Finding{Code: "LAYER_PAYLOAD_BUDGET_EXCEEDED", Message: "Discarded regular-file payload exceeds declared byte budget", Expected: fmt.Sprint(*s.o.MaxDiscardedPayloadBytes), Actual: fmt.Sprint(r.LayerAccounting.DiscardedPayloadBytes)})
+	}
 	if s.o.Deployment != nil {
 		if failure := s.o.Deployment.apply(&cfg, p, s.report.RootDigest); failure != nil {
 			r.Status = failure.status
 			r.Findings = append(r.Findings, failure.finding)
+			mergeChecks(&r, assertionStatus, assertionFindings)
 			s.add(r)
 			return
 		}
 		if fail := s.o.Deployment.overlay(f); fail != nil {
 			r.Status = fail.status
 			r.Findings = append(r.Findings, fail.finding)
+			mergeChecks(&r, assertionStatus, assertionFindings)
 			s.add(r)
 			return
 		}
@@ -401,6 +435,7 @@ func (s *scanner) image(img v1.Image, digest v1.Hash, size int64, expected *v1.P
 		}
 	}
 	f.inspectScope(&cfg, strings.TrimPrefix(p, "linux/"), &r)
+	mergeChecks(&r, assertionStatus, assertionFindings)
 	s.add(r)
 }
 
@@ -437,7 +472,7 @@ func (s *scanner) completeJobs() {
 			defer wg.Done()
 			for j := range tasks {
 				r := Report{RootDigest: s.report.RootDigest}
-				child := scanner{ctx: s.ctx, o: s.o, report: &r}
+				child := scanner{ctx: s.ctx, o: s.o, report: &r, layoutDir: s.layoutDir}
 				child.image(j.image, j.digest, j.size, j.platform)
 				if len(r.Results) != 1 {
 					s.report.Results[j.slot] = result(platformName(j.platform), j.digest.String(), Unknown, "INSPECTION_ERROR", "Unexpected parallel result count")
@@ -449,4 +484,17 @@ func (s *scanner) completeJobs() {
 	}
 	wg.Wait()
 	s.jobs = nil
+}
+
+// checkLocalMetadata bounds the OCI library's eager metadata reads. Layout
+// blobs are still independently digest-verified by the scanner.
+func (s *scanner) checkLocalMetadata(d v1.Descriptor) error {
+	if !validDigest(d.Digest.String()) || d.Size < 0 || d.Size > maxManifestSize {
+		return fmt.Errorf("invalid local OCI metadata descriptor")
+	}
+	st, err := os.Lstat(filepath.Join(s.layoutDir, "blobs", "sha256", d.Digest.Hex))
+	if err != nil || !st.Mode().IsRegular() || st.Size() != d.Size {
+		return fmt.Errorf("local OCI metadata blob missing or size mismatched")
+	}
+	return nil
 }

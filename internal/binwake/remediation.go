@@ -18,6 +18,12 @@ func remediation(code string) string {
 		return "Validate the exact admitted workload and external mount/environment inputs; do not treat image-only evidence as deployment evidence."
 	case "STARTUP_MISSING", "COMMAND_NOT_FOUND", "NOT_EXECUTABLE":
 		return "Verify the final image startup path, PATH, executable mode and layer removal evidence."
+	case "IMAGE_ASSERTION_MISMATCH":
+		return "Check the numbered policy assertion against the final image configuration and filesystem; rebuild or update the intended contract."
+	case "IMAGE_ASSERTION_UNVERIFIED", "OCI_ARCHIVE_INCOMPLETE":
+		return "Inspect archive integrity, supported path metadata, and resource limits; keep the gate closed until verified."
+	case "LAYER_PAYLOAD_BUDGET_EXCEEDED":
+		return "Remove unneeded intermediate file payloads during the same build layer or use a multi-stage build."
 	case "INSPECTION_INCOMPLETE", "SCOPE_LIMIT", "ABI_METADATA_INCOMPLETE":
 		return "Review the inspection limits and unsupported metadata; increase bounds only for trusted workloads or retain an independent runtime gate."
 	}
