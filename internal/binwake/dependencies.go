@@ -27,6 +27,14 @@ type dependencyResolver struct {
 	modernHWCaps             bool
 }
 
+// glibc.pthread.rseq enables/disables restartable-sequence registration;
+// it does not change search paths or selected ELF dependencies. Keep the
+// allowlist exact; arbitrary CPU, loader, unknown or combined settings
+// remain inconclusive. Runtime RSEQ behavior is not a static guarantee.
+func knownLoaderNeutralTunables(v string) bool {
+	return v == "" || v == "glibc.pthread.rseq=0" || v == "glibc.pthread.rseq=1"
+}
+
 func (f *filesystem) checkDependencies(config *v1.ConfigFile, arch, wd string, r *Result) *failure {
 	if !supportedELFABI(arch) {
 		return issue(Unknown, "LIBRARY_ARCH_UNSUPPORTED", "Deep loader/ABI validation is not implemented for this architecture", "")
@@ -35,7 +43,7 @@ func (f *filesystem) checkDependencies(config *v1.ConfigFile, arch, wd string, r
 	for _, entry := range config.Config.Env {
 		k, v, ok := strings.Cut(entry, "=")
 		if ok {
-			if old, found := env[k]; found && old != v && strings.HasPrefix(k, "LD_") {
+			if old, found := env[k]; found && old != v && (strings.HasPrefix(k, "LD_") || k == "GLIBC_TUNABLES") {
 				return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "Conflicting loader environment variables", "")
 			}
 			env[k] = v
@@ -120,7 +128,7 @@ func (f *filesystem) checkDependencies(config *v1.ConfigFile, arch, wd string, r
 		if n.layer == "external-context" && strings.Contains(env["LD_LIBRARY_PATH"], "$") {
 			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "Projected ELF physical origin is not modeled", step.Path)
 		}
-		if n.mode&06000 != 0 || n.secureExec || env["LD_PRELOAD"] != "" || env["LD_AUDIT"] != "" || env["GLIBC_TUNABLES"] != "" || env["LD_HWCAP_MASK"] != "" {
+		if n.mode&06000 != 0 || n.secureExec || env["LD_PRELOAD"] != "" || env["LD_AUDIT"] != "" || !knownLoaderNeutralTunables(env["GLIBC_TUNABLES"]) || env["LD_HWCAP_MASK"] != "" {
 			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "Secure-execution mode, preload/audit or loader tunables can change dependency resolution", step.Path)
 		}
 		if d.loader == "glibc" && f.exists("/etc/ld.so.preload") {

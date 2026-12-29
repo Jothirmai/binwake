@@ -230,7 +230,7 @@ inconclusive. The controlled cross-compiler/QEMU job is an independent
 emulated oracle, not native hardware certification. `--target-kernel`
 binds a declared kernel version to the scan policy, and known modern
 x86-64 glibc cache HWCAPS entries and direct hardware-capability directories can be selected with `--amd64-level`. The operator must match the declared CPU/kernel profile to actual runtime hosts; node architecture labels alone do not establish exact CPU features.
-Unknown hardware capabilities, custom loader paths, arbitrary ISA
+Known exact `glibc.pthread.rseq=0/1` settings are neutral for ELF search; other tunables and hardware masks remain inconclusive. Unknown hardware capabilities, custom loader paths, arbitrary ISA
 extensions and unmodeled musl version semantics remain inconclusive.
 
 The real-image corpus workflow scans all 550 pinned catalog references in

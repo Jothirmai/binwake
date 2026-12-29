@@ -39,6 +39,18 @@ jobs:
           r=json.load(open(sys.argv[1])); assert r["attempted"]==50
           print("Read-only image inspection:",r["outcomes"])
           print("Resolved pinned references:",r["distinct_resolved_references"])
+          print("Target manifests:",r["target_manifests_observed"],"Images with layer bytes:",r["images_with_layer_bytes"])
+          # Compare exact immutable references against the committed initial
+          # full-corpus run. Changes are evidence, not assumed ground truth.
+          import pathlib,os,collections
+          base={}
+          for path in pathlib.Path(os.environ["GITHUB_WORKSPACE"],"docs/evidence/production").glob("phase4-round1-corpus-*.jsonl"):
+              for line in path.read_text().splitlines():
+                  x=json.loads(line);base[x["input"]]=x["status"]
+          if base:
+              changed=[(x["input"],base[x["input"]],x["status"]) for x in r["cases"] if x["input"] in base and base[x["input"]]!=x["status"]]
+              print("Outcome transitions:",dict(collections.Counter(a+" -> "+b for _,a,b in changed)))
+              for ref,old,new in changed:print("- `"+ref+"`: "+old+" -> "+new)
           PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

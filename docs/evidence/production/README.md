@@ -41,3 +41,11 @@ OIDC and extra-architecture emulated checks are independently recorded in
 [CI 52413804051](https://github.com/Jothirmai/binwake/actions/runs/52413804051).
 This is static coverage, not a runtime accuracy claim for arbitrary public
 images. Subsequent source hardening is validated separately.
+
+
+The second round completed all 550 again and identified 14 regressions to
+INCONCLUSIVE caused by an overbroad GLIBC_TUNABLES guard for official MongoDB
+images. See `phase4-round2-differential.json` and the dedicated regression
+fixtures; the known pthread restartable-sequence flag is now distinguished from
+CPU and loader search tunables. The corpus workflow reports per-shard changes
+against the committed first full run.

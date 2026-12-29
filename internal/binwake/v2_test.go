@@ -354,4 +354,16 @@ func TestDirectModernHardwareSearchAndTunables(t *testing.T) {
 	o := DefaultOptions()
 	o.Dependencies = true
 	expect(t, scanFixture(t, c, "amd64", o, file("app", dynamicELF(62, glibcLoader, false, nil, "", "")), file(strings.TrimPrefix(glibcLoader, "/"), elf(62, ""))), Unknown, "LIBRARY_SEARCH_UNSUPPORTED")
+	// The official MongoDB images disable glibc's rseq registration; this
+	// changes thread runtime behavior, not the modeled ELF search.
+	for _, v := range []string{"glibc.pthread.rseq=0", "glibc.pthread.rseq=1"} {
+		c := cfg("/app")
+		c.Env = append(c.Env, "GLIBC_TUNABLES="+v)
+		expect(t, scanFixture(t, c, "amd64", o, file("app", dynamicELF(62, glibcLoader, false, []string{"/lib/liba.so"}, "", "")), file(strings.TrimPrefix(glibcLoader, "/"), elf(62, "")), regular("lib/liba.so", dynamicELF(62, "", true, nil, "", "liba.so"), 0644)), Pass, "STARTUP_DEPENDENCIES_MATCH")
+	}
+	for _, v := range []string{"glibc.pthread.rseq=2", "glibc.pthread.rseq=0:glibc.cpu.hwcaps=-AVX2", "glibc.unknown=0"} {
+		if knownLoaderNeutralTunables(v) {
+			t.Fatalf("unmodeled tunable accepted %q", v)
+		}
+	}
 }
