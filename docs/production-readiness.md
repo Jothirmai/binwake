@@ -165,6 +165,9 @@ the definition of a passing static report.
    containing environment values to logs or CI artifacts. Scratch
    `emptyDir` mounts are allowed with the immutable resource binding, but
    their contents are not modeled: the static result remains INCONCLUSIVE.
+   Bound mounted resources additionally require actual runtime mount metadata:
+   the declared destination and read-only mode must match exactly. This checks
+   the mounting contract, not the bytes currently stored in a writable volume.
 
    For runtimes whose Pod imageID names the multi-architecture index rather
    than the actual child, collect a bounded content-addressed manifest graph:
@@ -173,7 +176,7 @@ the definition of a passing static report.
    binwake manifest-proof --image "$IMAGE_AT_DIGEST" > manifests.json
    # On the authorized node, fetch the exact Pod container ID (not an image tag).
    # Preserve just status identity/labels/state/timestamps; never capture env.
-   crictl inspect "$CONTAINER_ID" | jq '{status:(.status|{id,image,imageRef,imageId,labels,state,startedAt,finishedAt,exitCode})}' > runtime.json
+   crictl inspect "$CONTAINER_ID" | jq '{status:(.status|{id,image,imageRef,imageId,labels,state,startedAt,finishedAt,exitCode,mounts:(.mounts|map({containerPath,readonly}))})}' > runtime.json
    binwake observe --pod observed-pod.json --node observed-node.json \
      --report deep.json --container app --mode exit --expect-exit 0 \
      --runtime-kind containerd --runtime-file runtime.json --manifest-proof manifests.json
@@ -188,7 +191,7 @@ the definition of a passing static report.
    provenance is still inconclusive. CRI-O uses the same CRI shape
    (`--runtime-kind cri-o`); Docker uses a single-container inspect JSON array
    (`--runtime-kind docker`) containing only ID, image, Config.Image,
-   Kubernetes identity labels and State. Do not save full Docker or CRI
+   Kubernetes identity labels, State, and Mounts (Destination and RW). Do not save full Docker or CRI
    inspection output containing secrets. Runtime-specific versions that
    omit the required identity remain inconclusive. The snapshots are trusted
    operator inputs, not signed runtime attestations. Observation does not

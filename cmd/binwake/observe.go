@@ -72,6 +72,7 @@ type deploymentObservation struct {
 	ManifestDigest      string         `json:"manifest_digest,omitempty"`
 	ConfigDigest        string         `json:"config_digest,omitempty"`
 	RuntimeIdentity     string         `json:"runtime_identity,omitempty"`
+	RuntimeMounts       string         `json:"runtime_mounts,omitempty"`
 	Mode                string         `json:"mode"`
 	ExpectedExit        *int           `json:"expected_exit,omitempty"`
 	ExitCode            *int           `json:"exit_code,omitempty"`
@@ -215,10 +216,23 @@ func observeDeploymentWithEvidence(podBytes, nodeBytes []byte, report binwake.Re
 		if !strings.HasPrefix(n.Status.NodeInfo.ContainerRuntimeVersion, inputs.runtimeKind+"://") || !verifyRuntimeIdentity(inputs, actual, p.Metadata.UID, p.Metadata.Namespace, p.Metadata.Name, container, platform, report.RootDigest, selected) {
 			return unknown("Runtime identity does not establish the exact selected manifest")
 		}
+		mounts, mountErr := d.RuntimeMounts()
+		if mountErr != nil || !verifyRuntimeMounts(inputs, mounts) {
+			return unknown("Declared mount destinations or access modes are not established by runtime metadata")
+		}
+		if len(mounts) > 0 {
+			e.RuntimeMounts = "declared-destination-and-access-verified"
+		}
 		e.RuntimeIdentity = inputs.runtimeKind + "-config-and-manifest-proof"
 	} else {
 		if digestSuffix(actual.ImageID) != selected.Digest {
 			return unknown("Container runtime child manifest digest is not established")
+		}
+		if bound {
+			mounts, err := d.RuntimeMounts()
+			if err != nil || len(mounts) > 0 {
+				return unknown("Bound mounted context requires independent runtime mount metadata")
+			}
 		}
 		e.RuntimeIdentity = "pod-child-manifest"
 	}

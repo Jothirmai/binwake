@@ -257,10 +257,16 @@ func verifyRuntimeIdentity(inputs observationInputs, actual *observedContainer, 
 func criTime(raw json.RawMessage) time.Time {
 	s := strings.Trim(string(raw), `"`)
 	n, err := strconv.ParseInt(s, 10, 64)
-	if err != nil || n <= 0 {
+	if err == nil && n > 0 {
+		return time.Unix(0, n)
+	}
+	// Current crictl can render CRI timestamps as RFC3339Nano instead
+	// of raw protobuf nanoseconds. Both forms describe the same instant.
+	t, err := time.Parse(time.RFC3339Nano, s)
+	if err != nil || t.Unix() <= 0 {
 		return time.Time{}
 	}
-	return time.Unix(0, n)
+	return t
 }
 func sameSecond(a, b time.Time) bool { return !a.IsZero() && !b.IsZero() && a.Unix() == b.Unix() }
 func matchesCRIState(a *observedContainer, state string, started, finished json.RawMessage, exit *int) bool {
@@ -274,4 +280,75 @@ func matchesCRIState(a *observedContainer, state string, started, finished json.
 		return state == "CONTAINER_EXITED" && exit != nil && t.ExitCode != nil && *exit == *t.ExitCode && sameSecond(criTime(started), t.StartedAt) && sameSecond(criTime(finished), t.FinishedAt)
 	}
 	return false
+}
+
+// Verify declared runtime mount destinations and access modes. Kubelet adds
+// other system mounts, so do not treat this as an inventory or byte-level
+// filesystem attestation. Missing/ambiguous declared mounts fail closed.
+func verifyRuntimeMounts(inputs observationInputs, expected []binwake.RuntimeMountExpectation) bool {
+	if len(expected) == 0 {
+		return true
+	}
+	if !uniqueJSON(inputs.runtime) {
+		return false
+	}
+	type mount struct {
+		Path     string
+		ReadOnly *bool
+	}
+	var mounts []mount
+	if inputs.runtimeKind == "containerd" || inputs.runtimeKind == "cri-o" {
+		var snapshot struct {
+			Status struct {
+				Mounts []struct {
+					ContainerPath string
+					Readonly      *bool
+				}
+			}
+		}
+		if json.Unmarshal(inputs.runtime, &snapshot) != nil {
+			return false
+		}
+		for _, m := range snapshot.Status.Mounts {
+			mounts = append(mounts, mount{m.ContainerPath, m.Readonly})
+		}
+	} else if inputs.runtimeKind == "docker" {
+		var arr []struct {
+			Mounts []struct {
+				Destination string
+				RW          *bool
+			}
+		}
+		if json.Unmarshal(inputs.runtime, &arr) != nil || len(arr) != 1 {
+			return false
+		}
+		for _, m := range arr[0].Mounts {
+			if m.RW == nil {
+				mounts = append(mounts, mount{m.Destination, nil})
+				continue
+			}
+			ro := !*m.RW
+			mounts = append(mounts, mount{m.Destination, &ro})
+		}
+	} else {
+		return false
+	}
+	if len(mounts) > 512 {
+		return false
+	}
+	for _, want := range expected {
+		count := 0
+		for _, got := range mounts {
+			if got.Path == want.Path {
+				if got.ReadOnly == nil || *got.ReadOnly != want.ReadOnly {
+					return false
+				}
+				count++
+			}
+		}
+		if count != 1 {
+			return false
+		}
+	}
+	return true
 }

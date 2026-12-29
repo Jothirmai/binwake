@@ -571,3 +571,35 @@ func redactContextResult(r *Report) {
 		}
 	}
 }
+
+// RuntimeMountExpectation reports only the declared logical destinations
+// and read-only semantics. It does not claim to know writable volume bytes.
+type RuntimeMountExpectation struct {
+	Path     string
+	ReadOnly bool
+}
+
+// RuntimeMounts is used only to corroborate runtime observations, not to
+// admit a workload. Immutable volume content still requires BindContext.
+func (d *Deployment) RuntimeMounts() ([]RuntimeMountExpectation, error) {
+	if len(d.container.VolumeDevices) != 0 || len(d.container.VolumeMounts) > 16 {
+		return nil, fmt.Errorf("runtime volume devices or mount count unsupported")
+	}
+	var out []RuntimeMountExpectation
+	seen := map[string]bool{}
+	for _, m := range d.container.VolumeMounts {
+		if seen[m.MountPath] {
+			return nil, fmt.Errorf("duplicate mount destination")
+		}
+		seen[m.MountPath] = true
+		if d.scratchMount(m) {
+			out = append(out, RuntimeMountExpectation{m.MountPath, m.ReadOnly})
+			continue
+		}
+		if _, _, _, err := d.volume(m); err != nil || d.context == nil {
+			return nil, fmt.Errorf("declared mount is not a bound immutable resource or supported scratch volume")
+		}
+		out = append(out, RuntimeMountExpectation{m.MountPath, true})
+	}
+	return out, nil
+}
