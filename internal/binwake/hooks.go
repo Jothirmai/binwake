@@ -56,10 +56,11 @@ func (d *Deployment) checkHooks(f *filesystem, cfg *v1.ConfigFile, arch string, 
 		hookCfg.Config.Cmd = nil
 		local := Result{Platform: r.Platform, Digest: r.Digest, Status: Unknown, Findings: []Finding{}}
 		f.check(&hookCfg, arch, "", &local)
-		for i := range local.Chain {
-			local.Chain[i].Role = h.name + ": " + local.Chain[i].Role
+		// Preserve original library/script roles during permission validation.
+		for _, step := range local.Chain {
+			step.Role = h.name + ": " + step.Role
+			r.Chain = append(r.Chain, step)
 		}
-		r.Chain = append(r.Chain, local.Chain...)
 		if local.Status != Pass {
 			r.Status = local.Status
 			for _, finding := range local.Findings {

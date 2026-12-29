@@ -169,11 +169,10 @@ reserved native machine flags are checked within this scope.
 
 Examples of confirmed failures are missing explicit library paths, a wrong
 architecture explicit shared object and absent non-weak GNU version definitions
-on a versioned glibc provider. Unsupported cache formats, hardware-capability
-selection (including legacy paths), ambiguous symlink origins, custom loader
+on a versioned provider. Deep checks additionally handle RISC-V, PPC64LE ELFv2 and big-endian s390x within their modeled ABI scope. Supported modern x86-64 glibc hardware-capability selection requires an explicitly declared target CPU level; kernel-dependent cache entries require `--target-kernel`. Unsupported cache formats, legacy hardware-capability selection, ambiguous symlink origins, custom loader
 layouts, unversioned providers, unsupported dynamic tokens, secure execution
 and preloading/auditing are INCONCLUSIVE where they prevent a reliable check.
-No claim is made about runtime symbol relocation, arbitrary `dlopen`,
+No claim is made about exact runtime symbol binding, arbitrary `dlopen`,
 CPU-specific instruction execution, or runtime environment overrides.
 
 ### Shell delegation and platform policy

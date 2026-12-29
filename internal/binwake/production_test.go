@@ -1,6 +1,8 @@
 package binwake
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -544,5 +546,62 @@ func TestExtraArchitectureDynamic(t *testing.T) {
 			expect(t, scanFixture(t, cfg("/app"), x.arch, o, app, loader), Fail, "LIBRARY_MISSING")
 			expect(t, scanFixture(t, cfg("/app"), x.arch, o, app, loader, regular("lib/liba.so", dynamicELF(62, "", true, nil, "", ""), 0644)), Fail, "LIBRARY_ARCH_MISMATCH")
 		})
+	}
+}
+
+func TestProjectedArchiveScopeAndPhysicalOrigin(t *testing.T) {
+	f := newFixture(t)
+	f.addImage("amd64", "amd64", cfg("/app"), nil, tarBytes(t, file("app", elf(62, ""))))
+	dir := f.finish()
+	o := DefaultOptions()
+	o.Platform = "linux/amd64"
+	base := Scan(context.Background(), "", dir, o)
+	pod := fmt.Sprintf(`{"kind":"Pod","metadata":{"namespace":"trial"},"spec":{"nodeSelector":{"kubernetes.io/arch":"amd64"},"containers":[{"name":"app","image":"example.invalid/fixture@%s","volumeMounts":[{"name":"config","mountPath":"/config"}]}],"volumes":[{"name":"config","configMap":{"name":"config","defaultMode":493}}]}}`, base.RootDigest)
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	w, e := z.Create("lib/wrong.so")
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, _ = w.Write(elf(183, ""))
+	if e = z.Close(); e != nil {
+		t.Fatal(e)
+	}
+	cm := func(name string, b []byte) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"kind":"ConfigMap","metadata":{"name":"config","namespace":"trial","uid":"config-1"},"immutable":true,"binaryData":{%q:%q}}`, name, base64.StdEncoding.EncodeToString(b)))
+	}
+	d, e := ParseDeployment([]byte(pod), "app")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = d.BindContext([]json.RawMessage{cm("wrong.jar", buf.Bytes())}, nil); e != nil {
+		t.Fatal(e)
+	}
+	o.Deployment = d
+	o.Scope = "/config"
+	o.ArchiveStrict = true
+	r := Scan(context.Background(), "", dir, o)
+	if r.Status != Fail || !codePresent(r.Results[0], "SCOPE_ARCH_MISMATCH") {
+		t.Fatalf("projected archive skipped: %+v", r.Results)
+	}
+	d, e = ParseDeployment([]byte(strings.Replace(pod, `"name":"app","image"`, `"name":"app","command":["/config/dynamic"],"image"`, 1)), "app")
+	if e != nil {
+		t.Fatal(e)
+	}
+	b := dynamicELF(62, glibcLoader, false, []string{"libfixture.so"}, "$ORIGIN/../lib", "")
+	if e = d.BindContext([]json.RawMessage{cm("dynamic", b)}, nil); e != nil {
+		t.Fatal(e)
+	}
+	fs := newFS(100)
+	fs.options = o
+	fs.dependencies = true
+	if fail := d.overlay(fs); fail != nil {
+		t.Fatal(fail)
+	}
+	if n := fs.nodes["/config/dynamic"]; n == nil || n.dyn == nil || n.dyn.problem == "" {
+		t.Fatal("projected physical origin not guarded")
+	}
+	if portableEnvName("bad-name") || !portableEnvName("BINARY_2") {
+		t.Fatal("nonportable EnvFrom name accepted")
 	}
 }

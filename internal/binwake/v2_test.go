@@ -1,6 +1,7 @@
 package binwake
 
 import (
+	"archive/tar"
 	"context"
 	"encoding/binary"
 	"fmt"
@@ -321,4 +322,36 @@ func TestKernelAndModernCache(t *testing.T) {
 	if got, p := c.lookup("s390x", "liba.so"); p != "" || got != "/lib/liba.so" {
 		t.Fatalf("%s %s", got, p)
 	}
+}
+
+func TestDirectModernHardwareSearchAndTunables(t *testing.T) {
+	f := newFS(100)
+	info := inspectDynamic(dynamicELF(62, "", true, nil, "", "liba.so"), 4096)
+	for _, p := range []string{"/lib", "/lib/glibc-hwcaps", "/lib/glibc-hwcaps/x86-64-v3"} {
+		if _, _, e := f.resolve(p, true); e != nil {
+			t.Fatal(e)
+		}
+	}
+	for _, p := range []string{"/lib/glibc-hwcaps/x86-64-v3/liba.so", "/lib/liba.so"} {
+		f.nodes[p] = &node{kind: tar.TypeReg, dyn: &info}
+	}
+	d := dependencyResolver{fs: f, arch: "amd64", loader: "glibc", wd: "/", origin: "/", modernHWCaps: true, env: map[string]string{}}
+	request := &dynamicInfo{hasRunpath: true, runpath: "/lib"}
+	f.options.AMD64Level = 2
+	if p, _, fail := d.find("/app", request, "liba.so"); fail != nil || p != "/lib/liba.so" {
+		t.Fatalf("%s %+v", p, fail)
+	}
+	f.options.AMD64Level = 3
+	if p, _, fail := d.find("/app", request, "liba.so"); fail != nil || p != "/lib/glibc-hwcaps/x86-64-v3/liba.so" {
+		t.Fatalf("%s %+v", p, fail)
+	}
+	d.modernHWCaps = false
+	if _, _, fail := d.find("/app", request, "liba.so"); fail == nil || fail.status != Unknown {
+		t.Fatal("unknown loader used hardware directories")
+	}
+	c := cfg("/app")
+	c.Env = append(c.Env, "GLIBC_TUNABLES=glibc.cpu.hwcaps=-AVX2")
+	o := DefaultOptions()
+	o.Dependencies = true
+	expect(t, scanFixture(t, c, "amd64", o, file("app", dynamicELF(62, glibcLoader, false, nil, "", "")), file(strings.TrimPrefix(glibcLoader, "/"), elf(62, ""))), Unknown, "LIBRARY_SEARCH_UNSUPPORTED")
 }

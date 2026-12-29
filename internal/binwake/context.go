@@ -69,6 +69,17 @@ type contextItem struct {
 	Mode      *int64
 }
 
+func portableEnvName(s string) bool {
+	if len(s) == 0 || len(s) > 253 {
+		return false
+	}
+	for i, r := range s {
+		if !(r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || i > 0 && r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	return true
+}
 func contextName(s string) bool {
 	if len(s) == 0 || len(s) > 253 {
 		return false
@@ -289,7 +300,7 @@ func (d *Deployment) BindContext(objects []json.RawMessage, key []byte) error {
 		r.Namespace = d.Namespace
 		for k, v := range resources[r.id()].Env {
 			n := prefix + k
-			if n == "" || strings.ContainsAny(n, "=\x00") || len(n) > 253 {
+			if !portableEnvName(n) {
 				return fmt.Errorf("invalid environment name")
 			}
 			s, e := envValue(v)
@@ -414,6 +425,8 @@ func (d *Deployment) overlay(f *filesystem) *failure {
 	bad := func() *failure {
 		return issue(Unknown, "DEPLOYMENT_MOUNT_UNVERIFIED", "Immutable external mount could not be modeled safely", "")
 	}
+	metadataLeft := int64(16 << 20)
+	archives := 0
 	for _, m := range d.context.mounts {
 		// Do not emulate a kubelet mount through an image symlink, a non-directory
 		// ancestor, overlapping mount, or root mount.
@@ -446,19 +459,40 @@ func (d *Deployment) overlay(f *filesystem) *failure {
 			}
 			if f.dependencies && n.exe.format == "ELF" {
 				v := inspectDynamic(content, int64(len(content)))
+				// Kubelet's atomic writer projects files through timestamped
+				// symlinks. A tokenized runtime search can use the physical
+				// origin rather than the logical mount path.
+				if strings.Contains(v.runpath+v.rpath, "$") {
+					v.problem = "projected ELF physical origin is not modeled"
+				}
+				metadataLeft -= v.cost()
 				n.dyn = &v
 				if f.options.ABI {
 					a := inspectABI(content, int64(len(content)), v)
 					n.abi = &a
+					metadataLeft -= a.cost()
 				}
 			}
 			if f.dependencies && cacheCandidate(content) {
 				v := inspectCache(content, int64(len(content)))
 				n.cache = &v
+				metadataLeft -= v.cost
 			}
 			if f.dependencies && strings.HasPrefix(path.Base(p), "ld-musl-") && strings.HasSuffix(p, ".path") && len(content) <= 4096 {
 				n.muslPath = string(content)
 				n.muslPathKnown = true
+			}
+			if f.options.Scope != "" && archiveCandidate(p) {
+				archives++
+				if archives > 16 {
+					return bad()
+				}
+				a := inspectArchive(content, int64(len(content)))
+				metadataLeft -= a.cost()
+				n.archive = &a
+			}
+			if metadataLeft < 0 {
+				return bad()
 			}
 			f.nodes[p] = n
 		}

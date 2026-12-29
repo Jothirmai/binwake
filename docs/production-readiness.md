@@ -204,7 +204,7 @@ Use namespace-scoped, read-only resource-name RBAC in the Helm chart
 resource replacement or HMAC key rotation. Manage deletion/recreation of
 immutable objects while Pods are using them: admission is a point-in-time
 check, not a kubelet transaction. Unsupported projections, mutable data,
-subPath, mount overlap and fsGroup ownership changes fail closed.
+subPath, mount overlap, nonportable environment names, projected physical-origin semantics and fsGroup ownership changes fail closed. Scoped projected archives are inspected within a bounded metadata budget.
 
 Executable startup/readiness/liveness probes and postStart/preStop hooks are
 statically checked as separate launch chains. Their exit behavior, HTTP/TCP/gRPC
@@ -215,9 +215,7 @@ service readiness and application semantics need independent runtime tests.
 The chart has two replicas by default, a rolling strategy, disruption budget
 and soft hostname spreading. Enable optional scheduled-node verification
 explicitly. `/metrics` exposes low-cardinality outcomes and durations;
-`/readyz` checks trusted policy and TLS replacement readiness. TLS leaf
-certificates reload from projected files; the existing valid pair remains
-usable during an invalid replacement until expiration. Rotate the CA bundle
+`/readyz` checks trusted policy and TLS availability. TLS leaf certificates reload from projected files; the existing valid pair remains ready during an invalid replacement until expiration, and `binwake_admission_tls_reload_ok` signals the replacement problem. Rotate the CA bundle
 separately using overlapping trust roots. Configure `requestTimeoutSeconds`
 and `maxInflight` within enforced bounds. For keyless mode, use
 `deploy/Dockerfile.admission-keyless` with independently verified native
@@ -231,12 +229,12 @@ versions and relocation metadata. Unsupported ABI variants remain
 inconclusive. The controlled cross-compiler/QEMU job is an independent
 emulated oracle, not native hardware certification. `--target-kernel`
 binds a declared kernel version to the scan policy, and known modern
-x86-64 glibc cache HWCAPS entries can be selected with `--amd64-level`.
+x86-64 glibc cache HWCAPS entries and direct hardware-capability directories can be selected with `--amd64-level`. The operator must match the declared CPU/kernel profile to actual runtime hosts; node architecture labels alone do not establish exact CPU features.
 Unknown hardware capabilities, custom loader paths, arbitrary ISA
 extensions and unmodeled musl version semantics remain inconclusive.
 
 The real-image corpus workflow scans all 550 pinned catalog references in
 11 independently checkpointed shards. It records unavailable images,
-coverage, PASS/FAIL/INCONCLUSIVE and exact scanner binary SHA-256; it does
+coverage, PASS/FAIL/INCONCLUSIVE and exact scanner binary SHA-256; it distinguishes registry root resolution, target manifests and observed layer bytes. It does
 not infer accuracy from catalog counts or execute arbitrary public images.
 Use controlled native/emulated fixtures for differential accuracy.

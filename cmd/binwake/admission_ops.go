@@ -52,18 +52,22 @@ func (r *tlsReloader) get(_ *tls.ClientHelloInfo) (*tls.Certificate, error) {
 }
 
 type admissionStats struct {
-	requests, allowed, denied, busy, errors, nanos, completed atomic.Uint64
-	buckets                                                   [7]atomic.Uint64
+	requests, allowed, denied, busy, errors atomic.Uint64
+	histMu                                  sync.Mutex
+	nanos, completed                        uint64
+	buckets                                 [7]uint64
 }
 
 var latencyBounds = [...]time.Duration{5 * time.Millisecond, 25 * time.Millisecond, 100 * time.Millisecond, 500 * time.Millisecond, time.Second, 5 * time.Second, 25 * time.Second}
 
 func (s *admissionStats) observe(d time.Duration) {
-	s.nanos.Add(uint64(d))
-	s.completed.Add(1)
+	s.histMu.Lock()
+	defer s.histMu.Unlock()
+	s.nanos += uint64(d)
+	s.completed++
 	for i, b := range latencyBounds {
 		if d <= b {
-			s.buckets[i].Add(1)
+			s.buckets[i]++
 		}
 	}
 }
@@ -76,10 +80,12 @@ func (s *admissionStats) write(w io.Writer) {
 	} {
 		fmt.Fprintf(w, "# TYPE binwake_admission_%s_total counter\nbinwake_admission_%s_total %d\n", v.name, v.name, v.count)
 	}
+	s.histMu.Lock()
+	buckets, completed, nanos := s.buckets, s.completed, s.nanos
+	s.histMu.Unlock()
 	fmt.Fprintln(w, "# TYPE binwake_admission_duration_seconds histogram")
 	for i, b := range latencyBounds {
-		fmt.Fprintf(w, "binwake_admission_duration_seconds_bucket{le=\"%g\"} %d\n", b.Seconds(), s.buckets[i].Load())
+		fmt.Fprintf(w, "binwake_admission_duration_seconds_bucket{le=\"%g\"} %d\n", b.Seconds(), buckets[i])
 	}
-	completed := s.completed.Load()
-	fmt.Fprintf(w, "binwake_admission_duration_seconds_bucket{le=\"+Inf\"} %d\nbinwake_admission_duration_seconds_count %d\nbinwake_admission_duration_seconds_sum %g\n", completed, completed, float64(s.nanos.Load())/float64(time.Second))
+	fmt.Fprintf(w, "binwake_admission_duration_seconds_bucket{le=\"+Inf\"} %d\nbinwake_admission_duration_seconds_count %d\nbinwake_admission_duration_seconds_sum %g\n", completed, completed, float64(nanos)/float64(time.Second))
 }

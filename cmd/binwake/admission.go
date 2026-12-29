@@ -141,7 +141,7 @@ func admissionCommand(args []string, out, errOut io.Writer) int {
 	}
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) })
 	mux.HandleFunc("/readyz", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := certs.refresh(time.Now()); err != nil {
+		if c, _ := certs.refresh(time.Now()); c == nil {
 			http.Error(w, "TLS replacement unavailable", 503)
 			return
 		}
@@ -155,6 +155,12 @@ func admissionCommand(args []string, out, errOut io.Writer) int {
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		stats.write(w)
+		c, err := certs.refresh(time.Now())
+		healthy := 0
+		if c != nil && err == nil {
+			healthy = 1
+		}
+		fmt.Fprintf(w, "# TYPE binwake_admission_tls_reload_ok gauge\nbinwake_admission_tls_reload_ok %d\n", healthy)
 	})
 	slots := make(chan struct{}, *maxInflight)
 	mux.HandleFunc("/validate", func(w http.ResponseWriter, r *http.Request) {

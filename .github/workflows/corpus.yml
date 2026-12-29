@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: corpus-${{ github.ref }}
+  group: corpus-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   scan:

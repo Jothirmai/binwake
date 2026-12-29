@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -19,6 +20,8 @@ import (
 
 // Delegate actual keyless signature/certificate/transparency verification to
 // the operator-installed Cosign. Only then interpret verified DSSE predicates.
+var errCosignUnavailable = errors.New("Cosign keyless verification unavailable or failed")
+
 func cosignCommand(args []string, out, errOut io.Writer) int {
 	f := flag.NewFlagSet("verify-cosign", flag.ContinueOnError)
 	f.SetOutput(errOut)
@@ -50,6 +53,9 @@ func cosignCommand(args []string, out, errOut io.Writer) int {
 	s, _, e := runCosignVerified(ctx, executable, ref.Name(), *identity, *issuer, p, 48<<20)
 	if e != nil {
 		fmt.Fprintln(errOut, e)
+		if errors.Is(e, errCosignUnavailable) {
+			return 2
+		}
 		return 1
 	}
 	if e = json.NewEncoder(out).Encode(s); e != nil {
@@ -81,11 +87,11 @@ func runCosignVerified(ctx context.Context, path, image, identity, issuer string
 	if err != nil {
 		return binwake.Statement{}, "", fmt.Errorf("digest-pinned image required")
 	}
-	cmd := exec.CommandContext(ctx, path, "verify-attestation", "--type", binwake.PredicateType, "--certificate-identity", identity, "--certificate-oidc-issuer", issuer, "--output", "json", "--", ref.Name())
+	cmd := exec.CommandContext(ctx, path, "verify-attestation", "--type", binwake.PredicateType, "--certificate-identity", identity, "--certificate-oidc-issuer", issuer, "--output", "json", "--max-workers", "2", "--", ref.Name())
 	stdout := cappedOutput{limit: limit}
 	cmd.Stdout, cmd.Stderr = &stdout, io.Discard
 	if err = cmd.Run(); err != nil || stdout.overflow {
-		return binwake.Statement{}, "", fmt.Errorf("Cosign keyless verification unavailable or failed")
+		return binwake.Statement{}, "", errCosignUnavailable
 	}
 	return verifyCosignDetailed(stdout.b, p)
 }

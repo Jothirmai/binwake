@@ -50,7 +50,11 @@ def main():
             pinned=ref.split("@")[0] if "@" in ref else re.sub(r":[^/:]+$","",ref)
             if root:pinned+="@"+root
             else:pinned=None
+            targets=[r for r in report["results"] if r.get("platform")==a.platform and r["status"]!="SKIPPED"]
             return {"input":ref,"pinned":pinned,"status":report["status"],"exit":proc.returncode,
+                    "target_manifest_observed":any(r.get("digest") for r in targets),
+                    "compressed_bytes":sum(r.get("compressed_bytes",0) for r in targets),
+                    "uncompressed_bytes":sum(r.get("uncompressed_bytes",0) for r in targets),
                     "platform":a.platform,"tool_version":report.get("tool_version"),
                     "codes":[f["code"] for r in report["results"] if r["status"]!="SKIPPED" for f in r["findings"]],
                     "elapsed_seconds":round(time.monotonic()-begin,3)}
@@ -69,7 +73,7 @@ def main():
     counts={s:sum(r["status"]==s for r in rows) for s in ("PASS","FAIL","INCONCLUSIVE")}
     resolved={r["pinned"] for r in rows if r["pinned"]}
     a.output.parent.mkdir(parents=True,exist_ok=True)
-    a.output.write_text(json.dumps({"identity":identity,"method":"read-only static inspection; no independent runtime oracle for public images; tags resolved during scan","platform":a.platform,"attempted":len(rows),"distinct_resolved_references":len(resolved),"outcomes":counts,"cases":rows},indent=2)+"\n")
+    a.output.write_text(json.dumps({"identity":identity,"method":"read-only static inspection; no independent runtime oracle for public images; tags resolved during scan","platform":a.platform,"attempted":len(rows),"distinct_resolved_references":len(resolved),"target_manifests_observed":sum(bool(r.get("target_manifest_observed")) for r in rows),"images_with_layer_bytes":sum(r.get("uncompressed_bytes",0)>0 for r in rows),"outcomes":counts,"cases":rows},indent=2)+"\n")
     return 0
 if __name__=="__main__":
     raise SystemExit(main())

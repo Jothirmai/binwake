@@ -376,6 +376,13 @@ func (d *Deployment) apply(cfg *v1.ConfigFile, platform, root string) *failure {
 	if c.WorkingDir != "" {
 		cfg.Config.WorkingDir = c.WorkingDir
 	}
+	if d.context != nil {
+		for _, m := range d.context.mounts {
+			if strings.HasPrefix(cfg.Config.WorkingDir, m.Path+"/") {
+				return unknown("projected mount physical working directory is not modeled")
+			}
+		}
+	}
 	sc, pc := c.SecurityContext, p.SecurityContext
 	uid, gid, nonroot := sc.RunAsUser, sc.RunAsGroup, sc.RunAsNonRoot
 	if uid == nil {
@@ -577,7 +584,7 @@ func (f *filesystem) checkPermissions(cfg *v1.ConfigFile, wd string, r *Result) 
 		}
 	}
 	if f.dependencies {
-		for _, p := range []string{"/etc/ld.so.cache", "/etc/ld-musl-x86_64.path", "/etc/ld-musl-aarch64.path"} {
+		for _, p := range []string{"/etc/ld.so.cache", "/etc/ld-musl-x86_64.path", "/etc/ld-musl-aarch64.path", "/etc/ld-musl-riscv64.path", "/etc/ld-musl-powerpc64le.path", "/etc/ld-musl-s390x.path"} {
 			if f.exists(p) {
 				if x := check(p, 4); x != nil {
 					return issue(Unknown, "PERMISSION_LOADER_CONFIG_UNVERIFIED", "Mode bits cannot establish access to loader configuration; actual fallback search may differ", p)

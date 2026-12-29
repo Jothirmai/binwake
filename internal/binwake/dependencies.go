@@ -117,8 +117,11 @@ func (f *filesystem) checkDependencies(config *v1.ConfigFile, arch, wd string, r
 		if d.loader == "" {
 			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "Unrecognized dynamic loader; cannot model its library search", step.Path)
 		}
-		if n.mode&06000 != 0 || n.secureExec || env["LD_PRELOAD"] != "" || env["LD_AUDIT"] != "" {
-			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "Secure-execution mode, LD_PRELOAD or LD_AUDIT can change dependency resolution", step.Path)
+		if n.layer == "external-context" && strings.Contains(env["LD_LIBRARY_PATH"], "$") {
+			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "Projected ELF physical origin is not modeled", step.Path)
+		}
+		if n.mode&06000 != 0 || n.secureExec || env["LD_PRELOAD"] != "" || env["LD_AUDIT"] != "" || env["GLIBC_TUNABLES"] != "" || env["LD_HWCAP_MASK"] != "" {
+			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "Secure-execution mode, preload/audit or loader tunables can change dependency resolution", step.Path)
 		}
 		if d.loader == "glibc" && f.exists("/etc/ld.so.preload") {
 			return issue(Unknown, "LIBRARY_SEARCH_UNSUPPORTED", "System preload configuration is not modeled", "/etc/ld.so.preload")
@@ -375,36 +378,45 @@ func (d *dependencyResolver) find(parent string, info *dynamicInfo, name string)
 	}
 	try := func(search []string) (string, *node, *failure) {
 		for _, dir := range search {
-			if d.fs.spend(1) != nil {
-				return "", nil, issue(Unknown, "LIBRARY_GRAPH_LIMIT", "Dependency lookup budget exhausted", parent)
-			}
+			candidates := []string{}
 			if d.loader == "glibc" {
-				for _, hw := range []string{"glibc-hwcaps", "tls", "haswell", "x86_64", "avx512_1", "aarch64"} {
+				for _, hw := range []string{"tls", "haswell", "x86_64", "avx512_1", "aarch64"} {
 					if d.fs.exists(dir + "/" + hw) {
-						return unknown("glibc hardware-capability search is not modeled")
+						return unknown("legacy glibc hardware-capability search is not modeled")
+					}
+				}
+				if d.fs.exists(dir + "/glibc-hwcaps") {
+					if d.arch != "amd64" || !d.modernHWCaps || d.fs.options.AMD64Level == 0 {
+						return unknown("glibc hardware-capability search requires a recognized loader and declared CPU target")
+					}
+					for level := d.fs.options.AMD64Level; level >= 2; level-- {
+						candidates = append(candidates, fmt.Sprintf("%s/glibc-hwcaps/x86-64-v%d", dir, level))
 					}
 				}
 			}
-			x, dep, err := d.fs.resolve(dir+"/"+name, false)
-			if errors.Is(err, errMissing) || errors.Is(err, errNotDir) {
-				continue
-			}
-			if err != nil {
-				return unknown("Library search path could not be resolved")
-			}
-			if fail := d.validate(x, dep); fail != nil {
-				// A loader may skip an incompatible candidate and continue to
-				// another directory. Do not assert a definite failure here.
-				return "", nil, issue(Unknown, "LIBRARY_CANDIDATE_INCOMPATIBLE", fail.finding.Message, x)
-			}
-			// A symlinked object's origin may differ from its lookup directory.
-			if strings.Contains(dep.dyn.runpath, "$") || strings.Contains(dep.dyn.rpath, "$") {
-				dirResolved, _, err := d.fs.resolve(dir, false)
-				if err != nil || dirResolved != path.Dir(x) {
-					return unknown("RUNPATH origin of a symlinked dependency is ambiguous")
+			candidates = append(candidates, dir)
+			for _, candidate := range candidates {
+				if d.fs.spend(1) != nil {
+					return "", nil, issue(Unknown, "LIBRARY_GRAPH_LIMIT", "Dependency lookup budget exhausted", parent)
 				}
+				x, dep, err := d.fs.resolve(candidate+"/"+name, false)
+				if errors.Is(err, errMissing) || errors.Is(err, errNotDir) {
+					continue
+				}
+				if err != nil {
+					return unknown("Library search path could not be resolved")
+				}
+				if fail := d.validate(x, dep); fail != nil {
+					return "", nil, issue(Unknown, "LIBRARY_CANDIDATE_INCOMPATIBLE", fail.finding.Message, x)
+				}
+				if strings.Contains(dep.dyn.runpath, "$") || strings.Contains(dep.dyn.rpath, "$") {
+					dirResolved, _, err := d.fs.resolve(candidate, false)
+					if err != nil || dirResolved != path.Dir(x) {
+						return unknown("RUNPATH origin of a symlinked dependency is ambiguous")
+					}
+				}
+				return x, dep, nil
 			}
-			return x, dep, nil
 		}
 		return "", nil, nil
 	}

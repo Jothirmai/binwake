@@ -28,7 +28,7 @@ level is INCONCLUSIVE. Absence of a GNU ISA requirement does **not** prove
 the instruction stream is baseline-compatible. ARM64 instruction extensions,
 full relocation semantics, TLS/IFUNC execution, dynamic symbol interposition,
 actual type/size/layout of exported objects, loader namespaces, unmodeled
-hardware-capability search, and arbitrary dynamic loading remain outside
+unmodeled hardware-capability search, and arbitrary dynamic loading remain outside
 the contract. A version-definition match alone is not a symbol match.
 
 ## Phase 2: expanded binary coverage
@@ -88,12 +88,7 @@ explicit non-escalating, drop-ALL capabilities, Strict supplementary
 group policy, mode-bit denial is a definite contract failure. Without that
 known context, uncertain mode access is INCONCLUSIVE.
 
-Mounts overlapping the launch path produce `DEPLOYMENT_MOUNT_SHADOWS_STARTUP`;
-other external mounts, envFrom, env valueFrom, variable expansion, node
-affinity and runtime classes produce INCONCLUSIVE. The contents of Secrets,
-ConfigMaps, volumes, cluster admission mutations, kernel/security policy,
-effective capabilities outside the strict model and application
-initialization are not inferred. The canonical complete PodSpec plus selected container role and name is represented by `contract_hash`. See the production extension for API defaulting and strict admission.
+Unverified mounts overlapping the launch path produce `DEPLOYMENT_MOUNT_SHADOWS_STARTUP`; other unbound external mounts, envFrom/valueFrom, unresolved variable expansion, node affinity and runtime classes produce INCONCLUSIVE. Immutable ConfigMap/Secret resources can be independently snapshot-bound with explicit external-context checks; projected physical-origin semantics, mutable data, arbitrary volumes, kernel/security policies and application initialization are not inferred. Executable probe and lifecycle chain checks are static, not proof of successful health outcomes. The canonical complete PodSpec plus selected container role and name is represented by `contract_hash`. See the production extension for API defaulting and strict admission.
 
 Example rendered workload (substitute your real digest):
 
