@@ -453,6 +453,22 @@ chain is still checked and reported separately. Use an absolute `--command`
 for a separate validation of a known workload executable, not as evidence that
 a dynamic wrapper will actually execute it.
 
+With the separate opt-in `--shell-analysis` flag, Binwake parses a bounded
+POSIX/Bash AST and tracks known image or deployment arguments, quoted variables,
+simple assignments, exports, literal string conditions, bounded loops and
+explicit absolute sourced shell files to a deterministic `exec`. It does not
+run the script. Unmodeled commands, dynamic values, substitutions, filesystem
+side effects and unsupported shell semantics remain INCONCLUSIVE.
+
+Capture an actual target Linux host's kernel and architecture with
+`binwake target-profile > target.json`. Pass that file to
+`check --dependencies --target-profile target.json` or `workload` to bind the
+static policy to the observed platform and kernel; this is not an assertion
+about an unsampled deployment host. For dynamic startup wrappers, restricted
+`runtime --profile` and deployment-bound `observe` produce separate runtime
+observations without changing static verdicts. See the
+[deployment verification guide](docs/production-readiness.md).
+
 With `--require-platforms`, an explicitly required selected native platform
 must be inspected. A confirmed absent platform fails with
 `REQUIRED_PLATFORM_MISSING`; incomplete index inspection is inconclusive.

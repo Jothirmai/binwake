@@ -48,6 +48,9 @@ type filesystem struct {
 	removed          map[string]string
 	removalsExceeded bool
 	shellDelegation  bool
+	shellVars        map[string]string
+	shellArgs        []string
+	shellArgsKnown   bool
 	shellEnvUnsafe   bool
 }
 

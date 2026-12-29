@@ -97,6 +97,78 @@ failure or OOM is inconclusive, not a successful boot. The optional augmented
 passing report has a separate runtime-policy hash and check name; it is not
 evidence of full Kubernetes runtime behavior or every application code path.
 
+## Resolving inconclusive startup evidence
+
+Use these optional stages in order. They expand the available evidence, not
+the definition of a passing static report.
+
+1. `check --dependencies --shell-analysis` enables bounded POSIX/Bash AST
+   analysis in addition to literal delegation. Known argv and explicitly
+   declared environment values may select a branch. It supports quoted
+   parameters, literal string predicates, assignments, export, bounded
+   for-loops and absolute in-image shell sources. It stops at a deterministic
+   external exec. No shell is executed; external prelude commands, dynamic
+   expansions, pipelines, redirections, missing environment, and unsupported
+   semantics remain inconclusive. Source is limited to 64 KiB, 1,024 lines,
+   1,024 evaluation steps, 32 loop iterations and eight source levels.
+2. On the actual intended native Linux host, run
+   `binwake target-profile > target.json`. Use it with `--dependencies
+   --target-profile target.json` to bind the kernel version, platform and
+   profile digest into the report/policy. Do not substitute CI measurements for
+   production nodes. This is an operator-supplied observation, not a signed
+   host identity or a CPU feature inventory. Repeat for each materially
+   different target.
+3. For a dynamic image wrapper, first retain an independent passing default
+   image startup report (`core.json`) and the matching extended report
+   (`deep.json`, which may be INCONCLUSIVE but not FAIL). Explicitly pull the
+   trusted digest on the matching native disposable runner. Example:
+
+   ```sh
+   printf '%s\n' '{"schema_version":1,"args":["--version"]}' > profile.json
+   binwake runtime --trusted-image --image "$IMAGE_AT_DIGEST" \
+     --platform linux/amd64 --report core.json --unresolved-report deep.json \
+     --profile profile.json --mode exit --expect-exit 0 --timeout 30s
+   ```
+
+   Profile args replace CMD, not Entrypoint. The daemon's platform, image
+   digest, entrypoint and observed kernel must match the supplied evidence.
+   Omit args to test the unchanged default process. Optional environment
+   names (not values) can be declared in `environment`; values must already
+   exist in the invoking environment and require `--profile-key` pointing
+   to an operator-protected 32-byte file. They are HMAC-bound without values
+   in the report or command arguments. Loader/shell injection variables and
+   PATH overrides are rejected. The original isolation rules stay in effect.
+   A version command proves only that path executed, not default boot.
+4. For a workload requiring network, credentials, hardware or volumes,
+   use an authorized staging deployment instead of weakening isolation.
+   Scan its API-defaulted PodSpec with `check --deployment pod.json
+   --container app --dependencies --shell-analysis`, then retrieve actual
+   Pod and matching Node JSON from the staged cluster:
+
+   ```sh
+   kubectl get pod "$POD" -o json > observed-pod.json
+   kubectl get node "$NODE" -o json > observed-node.json
+   binwake observe --pod observed-pod.json --node observed-node.json \
+     --report deep.json --container app --mode ready
+   ```
+
+   Use `--mode exit --expect-exit 0` for an intentional terminating job.
+   Pod/Node snapshots must establish the exact static contract, native
+   platform, compatible kernel, actual repository-qualified child manifest
+   digest, container ID, no restarts and the selected observed state.
+   Scheduler-added nodeName is excluded from the contract comparison;
+   all other PodSpec mutations require fresh evidence. External context
+   requires independent verification and is not inferred from Pod/Node
+   snapshots. Some runtimes expose only a config digest; that is inconclusive
+   rather than manifest proof. The command reads supplied snapshots only;
+   it does not authenticate the API, schedule a Pod or sign an attestation.
+
+Profile and deployment observations are separate JSON evidence. A successful
+observation does not upgrade INCONCLUSIVE to static PASS, override a confirmed
+static FAIL, or authorize admission. No production-wide reliability claim
+follows from a sampled test. Report static status, tested profile, observed
+runtime status and remaining unknowns separately.
+
 ## ABI and CPU
 
 `--strict-binding` additionally checks candidate symbol types and COPY storage

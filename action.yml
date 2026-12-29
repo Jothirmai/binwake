@@ -89,6 +89,12 @@ inputs:
   shell-delegation:
     description: Inspect bounded literal shell exec delegation.
     default: 'false'
+  shell-analysis:
+    description: Analyze a bounded subset of shell syntax using declared image or deployment arguments and environment.
+    default: 'false'
+  target-profile:
+    description: Observed target-host profile JSON path. Requires dependencies or ABI validation.
+    default: ''
   require-platforms:
     description: Comma-separated required native platforms.
     default: ''
@@ -166,6 +172,8 @@ runs:
         BINWAKE_CACHE: ${{ inputs.cache }}
         BINWAKE_PARALLEL: ${{ inputs.parallel }}
         BINWAKE_SHELL_DELEGATION: ${{ inputs.shell-delegation }}
+        BINWAKE_SHELL_ANALYSIS: ${{ inputs.shell-analysis }}
+        BINWAKE_TARGET_PROFILE: ${{ inputs.target-profile }}
         BINWAKE_REQUIRE_PLATFORMS: ${{ inputs.require-platforms }}
         BINWAKE_TIMEOUT: ${{ inputs.timeout }}
         BINWAKE_MAX_COMPRESSED: ${{ inputs.max-compressed }}
@@ -208,6 +216,12 @@ runs:
           case "$opt" in ABI) flag=abi;; ARCHIVE_STRICT) flag=strict-archive-architecture;; PERMISSIONS) flag=permissions;; CACHE) flag=cache;; STRICT_BINDING) flag=strict-binding;; DISCOVER_PLUGINS) flag=discover-plugins;; esac
           case "${!var}" in true) args+=("--$flag");; false);; *) echo "$flag must be true or false" >&2; exit 2;; esac
         done
+        if [[ -n "$BINWAKE_TARGET_PROFILE" ]]; then
+          profile="$BINWAKE_TARGET_PROFILE"
+          if [[ "$profile" != /* ]]; then profile="$GITHUB_WORKSPACE/$profile"; fi
+          args+=(--target-profile "$profile")
+        fi
+        case "$BINWAKE_SHELL_ANALYSIS" in true) args+=(--shell-analysis);; false);; *) echo "shell-analysis must be true or false" >&2; exit 2;; esac
         if [[ -n "$BINWAKE_TARGET_KERNEL" ]]; then args+=(--target-kernel "$BINWAKE_TARGET_KERNEL"); fi
         if [[ -n "$BINWAKE_AMD64_LEVEL" ]]; then args+=(--amd64-level "$BINWAKE_AMD64_LEVEL"); fi
         if [[ -n "$BINWAKE_SCOPE" ]]; then args+=(--scope "$BINWAKE_SCOPE"); fi

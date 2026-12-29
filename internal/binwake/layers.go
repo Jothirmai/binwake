@@ -161,12 +161,18 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 			n.exe = inspectHeader(head, h.Size)
 			if shellDelegation && shellInterpreter(n.exe) {
 				plan := inspectShell(n.exe, head, h.Size)
-				*metadataLeft -= int64(128 + len(plan.target) + len(plan.problem))
+				if !o.ShellAnalysis {
+					plan.body, plan.bodyKnown = "", false
+				}
+				*metadataLeft -= int64(128 + len(plan.target) + len(plan.problem) + len(plan.body))
 				n.shell = &plan
 			}
 			if shellDelegation {
 				if plan := scriptArgumentPlan(n.exe, name, head, h.Size); plan != nil {
-					*metadataLeft -= int64(128 + len(plan.target) + len(plan.problem))
+					if !o.ShellAnalysis {
+						plan.body, plan.bodyKnown = "", false
+					}
+					*metadataLeft -= int64(128 + len(plan.target) + len(plan.problem) + len(plan.body))
 					n.shellArg = plan
 				}
 			}

@@ -39,5 +39,18 @@ for case in pass fail volume;do
   rc=$?
   set -e
   if [[ "$case" == pass ]];then [[ "$rc" == 0 ]];elif [[ "$case" == fail ]];then [[ "$rc" == 1 ]];else [[ "$rc" == 2 ]];fi
+  if [[ "$case" == pass ]];then
+    "$bin" target-profile > "$tmp/target.json"
+    "$bin" check --abi --shell-analysis --target-profile "$tmp/target.json" --format json "$digest" > "$tmp/extended.json"
+    printf '%s\n' '{"schema_version":1,"args":["declared-test"]}' > "$tmp/profile.json"
+    "$bin" runtime --trusted-image --image "$digest" --platform "linux/$arch" --report "$tmp/$case-static.json" --unresolved-report "$tmp/extended.json" --profile "$tmp/profile.json" --mode exit --expect-exit 7 > "$tmp/profile-runtime.json"
+    python3 - "$tmp/profile-runtime.json" <<'PYTEST'
+import json,sys
+v=json.load(open(sys.argv[1]))
+assert v["status"] == v["static_status"] == v["extended_status"] == "PASS",v
+assert v["execution"] == "native" and v["exit_code"] == 7 and "report" not in v,v
+assert v["profile_hash"].startswith("sha256:"),v
+PYTEST
+  fi
 done
 echo 'Actual native Docker runtime verified trusted success, application exit failure and unsafe declared volume refusal'

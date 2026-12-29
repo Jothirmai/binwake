@@ -37,7 +37,7 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 	if layoutDir != "" {
 		label = "oci-layout:" + layoutDir
 	}
-	r := Report{SchemaVersion: 1, Image: label, Results: []Result{}, CommandOverride: o.Command}
+	r := Report{SchemaVersion: 1, Image: label, Results: []Result{}, CommandOverride: o.Command, TargetProfileHash: o.TargetProfileHash, TargetKernel: o.TargetKernel}
 	// Hash semantic check options; execution strategy/cache do not affect policy.
 	policy := o
 	policy.Cache = nil
@@ -91,6 +91,9 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 		}
 		if o.ShellDelegation {
 			r.Checks = append(r.Checks, "shell-delegation")
+			if o.ShellAnalysis {
+				r.Checks = append(r.Checks, "bounded-shell-analysis")
+			}
 		}
 		if o.RequirePlatforms != "" {
 			r.Checks = append(r.Checks, "required-platforms")

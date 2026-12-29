@@ -8,6 +8,8 @@ import (
 
 type shellPlan struct {
 	target, problem string
+	body            string
+	bodyKnown       bool
 }
 
 func shellName(s string) bool {
@@ -100,7 +102,9 @@ func inspectShell(e executable, b []byte, size int64) shellPlan {
 	if !ok {
 		return shellPlan{problem: "Shell script contains no body"}
 	}
-	return literalShell(body)
+	v := literalShell(body)
+	v.body, v.bodyKnown = body, true
+	return v
 }
 
 // Explicit shell script arguments are read as text, not executed by the
@@ -115,10 +119,11 @@ func scriptArgumentPlan(e executable, name string, b []byte, size int64) *shellP
 		return &v
 	}
 	v := literalShell(string(b))
+	v.body, v.bodyKnown = string(b), true
 	return &v
 }
 
-func (f *filesystem) followShellArgument(arg, parent, arch, wd, envPath string, explicitPATH bool, r *Result) *failure {
+func (f *filesystem) followShellArgument(arg, parent, arch, wd, envPath string, explicitPATH bool, r *Result, args []string, bash bool) *failure {
 	if f.shellEnvUnsafe {
 		return issue(Unknown, "SHELL_DELEGATION_UNSUPPORTED", "Shell startup environment may inject behavior", parent)
 	}
@@ -143,6 +148,9 @@ func (f *filesystem) followShellArgument(arg, parent, arch, wd, envPath string, 
 	r.Chain = append(r.Chain, Step{Role: "shell script argument", Path: p, Format: "script", Layer: n.layer, SHA256: n.sha, RequiredBy: parent, Needed: arg})
 	if n.shellArg == nil {
 		return issue(Unknown, "SHELL_DELEGATION_UNSUPPORTED", "Shell script operand metadata unavailable", p)
+	}
+	if f.options.ShellAnalysis && n.shellArg.problem != "" {
+		return f.analyzeShell(*n.shellArg, p, arch, wd, envPath, explicitPATH, args, bash, r, map[string]bool{parent: true, p: true}, 1)
 	}
 	return f.followShell(*n.shellArg, p, arch, wd, envPath, explicitPATH, r, map[string]bool{parent: true, p: true}, 1)
 }

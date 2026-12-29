@@ -87,6 +87,25 @@ func (f *filesystem) check(config *v1.ConfigFile, arch, override string, r *Resu
 		args = config.Config.Cmd[1:]
 	}
 	r.Startup = cmd
+	if f.options.ShellAnalysis {
+		f.shellArgs = append([]string{}, args...)
+		f.shellArgsKnown = override == ""
+		f.shellVars = map[string]string{}
+		for _, entry := range config.Config.Env {
+			k, v, ok := strings.Cut(entry, "=")
+			if !ok || !shellVarName(k) {
+				continue
+			}
+			if old, found := f.shellVars[k]; found && old != v {
+				f.shellEnvUnsafe = true
+			}
+			if len(v) > maxShellValue || len(f.shellVars) >= 256 {
+				f.shellEnvUnsafe = true
+				break
+			}
+			f.shellVars[k] = v
+		}
+	}
 	if cmd == "" {
 		r.Status = Unknown
 		r.Findings = append(r.Findings, Finding{Code: "NO_STARTUP", Message: "Image has no default startup command; use --command to provide a literal executable."})
@@ -135,9 +154,19 @@ func (f *filesystem) check(config *v1.ConfigFile, arch, override string, r *Resu
 		case len(args) == 0:
 			// No additional fixed image command to inspect.
 		case len(args) >= 2 && args[0] == "-c":
-			err = f.followShell(literalShell(args[1]), p, arch, wd, envPath, explicitPATH, r, map[string]bool{p: true}, 0)
+			plan := literalShell(args[1])
+			if f.options.ShellAnalysis && plan.problem != "" {
+				plan.body, plan.bodyKnown = args[1], true
+				positional := []string{}
+				if len(args) > 3 {
+					positional = args[3:]
+				}
+				err = f.analyzeShell(plan, p, arch, wd, envPath, explicitPATH, positional, path.Base(cmd) == "bash", r, map[string]bool{p: true}, 0)
+			} else {
+				err = f.followShell(plan, p, arch, wd, envPath, explicitPATH, r, map[string]bool{p: true}, 0)
+			}
 		case !strings.HasPrefix(args[0], "-"):
-			err = f.followShellArgument(args[0], p, arch, wd, envPath, explicitPATH, r)
+			err = f.followShellArgument(args[0], p, arch, wd, envPath, explicitPATH, r, args[1:], path.Base(cmd) == "bash")
 		default:
 			err = issue(Unknown, "SHELL_DELEGATION_UNSUPPORTED", "Unsupported shell invocation options", p)
 		}
@@ -263,6 +292,10 @@ func (f *filesystem) follow(p string, n *node, arch, wd, envPath string, explici
 	if f.shellDelegation && shellInterpreter(e) {
 		if n.shell == nil {
 			return issue(Unknown, "SHELL_DELEGATION_UNSUPPORTED", "Shell body metadata unavailable", p)
+		}
+		if f.options.ShellAnalysis && role == "startup" && f.shellArgsKnown && n.shell.problem != "" {
+			bash := path.Base(e.interpreter) == "bash" || e.argument == "bash"
+			return f.analyzeShell(*n.shell, p, arch, wd, envPath, explicitPATH, f.shellArgs, bash, r, seen, depth)
 		}
 		return f.followShell(*n.shell, p, arch, wd, envPath, explicitPATH, r, seen, depth)
 	}

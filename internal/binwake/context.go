@@ -457,12 +457,19 @@ func (d *Deployment) overlay(f *filesystem) *failure {
 			}
 			if f.shellDelegation && shellInterpreter(n.exe) {
 				v := inspectShell(n.exe, content, int64(len(content)))
+				if !f.options.ShellAnalysis {
+					v.body, v.bodyKnown = "", false
+				}
+				metadataLeft -= int64(128 + len(v.target) + len(v.problem) + len(v.body))
 				n.shell = &v
 			}
 			if f.shellDelegation {
 				n.shellArg = scriptArgumentPlan(n.exe, p, content, int64(len(content)))
 				if n.shellArg != nil {
-					metadataLeft -= int64(128 + len(n.shellArg.target) + len(n.shellArg.problem))
+					if !f.options.ShellAnalysis {
+						n.shellArg.body, n.shellArg.bodyKnown = "", false
+					}
+					metadataLeft -= int64(128 + len(n.shellArg.target) + len(n.shellArg.problem) + len(n.shellArg.body))
 				}
 			}
 			if f.dependencies && n.exe.format == "ELF" {

@@ -18,7 +18,7 @@ import (
 var version = "dev"
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "Binwake — native container startup validation\n\nUsage:\n  binwake check [options] IMAGE\n  binwake check [options] --layout DIRECTORY\n  binwake check [options] --oci-archive FILE\n  binwake compare --baseline REPORT --candidate REPORT\n  binwake attest --report REPORT --key PRIVATE.pem\n  binwake predicate --report REPORT\n  binwake verify --attestation FILE --key PUBLIC.pem --digest DIGEST --policy-hash HASH --platforms LIST --checks LIST\n  binwake batch --refs FILE [--policy-file FILE]\n  binwake workload --deployment FILE\n  binwake runtime --trusted-image --image IMAGE --report REPORT --platform PLATFORM\n  binwake publish --image IMAGE --attestation FILE --key PUBLIC.pem\n  binwake discover --image IMAGE\n  binwake admission --policy FILE --key PUBLIC.pem [--request FILE | --tls-cert FILE --tls-key FILE]\n  binwake render --report REPORT --format junit|sarif|cyclonedx\n  binwake version\n\nOptions go before IMAGE. Exit codes: 0 pass, 1 definite failure, 2 incomplete/usage.")
+	fmt.Fprintln(w, "Binwake — native container startup validation\n\nUsage:\n  binwake check [options] IMAGE\n  binwake check [options] --layout DIRECTORY\n  binwake check [options] --oci-archive FILE\n  binwake compare --baseline REPORT --candidate REPORT\n  binwake attest --report REPORT --key PRIVATE.pem\n  binwake predicate --report REPORT\n  binwake verify --attestation FILE --key PUBLIC.pem --digest DIGEST --policy-hash HASH --platforms LIST --checks LIST\n  binwake batch --refs FILE [--policy-file FILE]\n  binwake workload --deployment FILE\n  binwake target-profile\n  binwake observe --pod FILE --node FILE --report FILE --container NAME\n  binwake runtime --trusted-image --image IMAGE --report REPORT --platform PLATFORM\n  binwake publish --image IMAGE --attestation FILE --key PUBLIC.pem\n  binwake discover --image IMAGE\n  binwake admission --policy FILE --key PUBLIC.pem [--request FILE | --tls-cert FILE --tls-key FILE]\n  binwake render --report REPORT --format junit|sarif|cyclonedx\n  binwake version\n\nOptions go before IMAGE. Exit codes: 0 pass, 1 definite failure, 2 incomplete/usage.")
 }
 func safe(s string) string {
 	return strings.Map(func(r rune) rune {
@@ -75,6 +75,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if args[0] == "batch" {
 		return batchCommand(args[1:], stdout, stderr)
 	}
+	if args[0] == "observe" {
+		return observeCommand(args[1:], stdout, stderr)
+	}
+	if args[0] == "target-profile" {
+		return targetProfileCommand(args[1:], stdout, stderr)
+	}
 	if args[0] == "runtime" {
 		return runtimeCommand(args[1:], stdout, stderr)
 	}
@@ -106,11 +112,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags.String("policy-file", policyFile, "semantic scan policy JSON (explicit flags override selected values)")
 	flags.StringVar(&o.Platform, "platform", o.Platform, "all, linux/amd64, or linux/arm64")
 	flags.StringVar(&o.RequirePlatforms, "require-platforms", o.RequirePlatforms, "comma-separated required selected native platforms")
+	flags.BoolVar(&o.ShellAnalysis, "shell-analysis", o.ShellAnalysis, "bounded AST analysis of declared shell argv and environment (enables shell-delegation)")
 	flags.BoolVar(&o.ShellDelegation, "shell-delegation", o.ShellDelegation, "inspect bounded literal shell exec delegation")
 	flags.BoolVar(&o.ABI, "abi", o.ABI, "check relocation symbol availability and declared x86 ISA (enables dependencies)")
 	flags.StringVar(&o.ARM64Target, "arm64-target", o.ARM64Target, "declared ARM64 target e.g. v8.0,lse,crypto")
 	flags.BoolVar(&o.StrictBinding, "strict-binding", o.StrictBinding, "check candidate symbol types and COPY sizes conservatively")
 	flags.BoolVar(&o.DiscoverPlugins, "discover-plugins", o.DiscoverPlugins, "discover recognized language native plugins; requires plugin-loader")
+	targetProfile := flags.String("target-profile", "", "observed target profile JSON captured on the actual target host")
 	flags.StringVar(&o.TargetKernel, "target-kernel", o.TargetKernel, "declared target Linux kernel major.minor.patch")
 	flags.IntVar(&o.AMD64Level, "amd64-level", o.AMD64Level, "declared target ISA level 1-4 (0 unspecified)")
 	flags.StringVar(&o.Plugins, "plugins", o.Plugins, "comma-separated declared plugin paths")
@@ -152,6 +160,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if (*baseline != "" || *baselineLayout != "") && (*f != "json" || *baseline != "" && *baselineLayout != "" || *deploy != "") {
 		fmt.Fprintln(stderr, "baseline comparison requires JSON format, one baseline and image-only options")
 		return 2
+	}
+	if o.ShellAnalysis {
+		o.ShellDelegation = true
 	}
 	if o.ABI || o.Plugins != "" || o.DiscoverPlugins {
 		o.Dependencies = true
@@ -200,6 +211,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	} else if *container != "" || *contextFile != "" || *contextKeyFile != "" {
 		fmt.Fprintln(stderr, "--container needs --deployment")
+		return 2
+	}
+	if e := bindTargetProfile(&o, *targetProfile); e != nil {
+		fmt.Fprintln(stderr, e)
 		return 2
 	}
 	if err := o.Validate(); err != nil {

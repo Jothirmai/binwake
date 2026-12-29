@@ -21,12 +21,14 @@ type workloadReport struct {
 func workloadCommand(args []string, out, errOut io.Writer) int {
 	f := flag.NewFlagSet("workload", flag.ContinueOnError)
 	f.SetOutput(errOut)
+	targetProfile := f.String("target-profile", "", "observed target profile JSON for explicitly selected native target")
 	file := f.String("deployment", "", "rendered workload file")
 	contextFile := f.String("context-file", "", "operator JSON snapshot of immutable Kubernetes context objects")
 	contextKeyFile := f.String("context-key", "", "protected 32-byte HMAC context key")
 	timeout := f.Duration("timeout", 10*time.Minute, "overall timeout")
 	abi := f.Bool("abi", true, "verify dynamic dependencies and ABI")
 	permissions := f.Bool("permissions", true, "verify known launch identity")
+	advanced := f.Bool("shell-analysis", false, "bounded AST analysis of declared shell argv and environment")
 	shell := f.Bool("shell-delegation", true, "inspect supported shell delegation")
 	scope := f.String("scope", "", "additional paths")
 	cache := f.String("cache-dir", "", "persistent verified compressed layer cache")
@@ -65,7 +67,8 @@ func workloadCommand(args []string, out, errOut io.Writer) int {
 	o.ABI = *abi
 	o.Dependencies = *abi
 	o.Permissions = *permissions
-	o.ShellDelegation = *shell
+	o.ShellDelegation = *shell || *advanced
+	o.ShellAnalysis = *advanced
 	o.Scope = *scope
 	o.Cache = binwake.NewLayerCache(64 << 20)
 	if *cache != "" {
@@ -85,6 +88,10 @@ func workloadCommand(args []string, out, errOut io.Writer) int {
 		if d.Platform != "" {
 			opt.Platform = d.Platform
 			opt.RequirePlatforms = d.Platform
+		}
+		if e := bindTargetProfile(&opt, *targetProfile); e != nil {
+			fmt.Fprintln(errOut, e)
+			return 2
 		}
 		r := binwake.Scan(ctx, d.Image(), "", opt)
 		r.ToolVersion = version

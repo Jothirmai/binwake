@@ -60,6 +60,8 @@ type Report struct {
 	CommandOverride   string   `json:"command_override,omitempty"`
 	ContractHash      string   `json:"contract_hash,omitempty"`
 	Checks            []string `json:"checks,omitempty"`
+	TargetProfileHash string   `json:"target_profile_hash,omitempty"`
+	TargetKernel      string   `json:"target_kernel,omitempty"`
 }
 
 func (r *Report) finish() {
@@ -114,6 +116,8 @@ type Options struct {
 	MaxEntries               int
 	MaxImages                int
 	ABI                      bool             // opt-in dynamic symbol inventory and declared CPU requirements
+	TargetProfileHash        string           `json:",omitempty"`
+	TargetProfilePlatform    string           `json:",omitempty"`
 	TargetKernel             string           `json:",omitempty"` // declared minimum kernel for legacy loader cache selection
 	ARM64Target              string           // declared ARM64 Go ISA and optional features
 	StrictBinding            bool             // fail closed when candidate symbol types/COPY sizes disagree
@@ -130,6 +134,7 @@ type Options struct {
 	Cache                    *LayerCache      // bounded per-scan verified layer metadata cache
 	Dependencies             bool             // opt-in static DT_NEEDED validation
 	ShellDelegation          bool             // opt-in literal shell delegation
+	ShellAnalysis            bool             `json:",omitempty"` // opt-in bounded AST analysis with declared argv/env
 	RequirePlatforms         string           // comma-separated native platforms
 	Assertions               []ImageAssertion `json:",omitempty"`
 	MaxDiscardedPayloadBytes *int64           `json:",omitempty"`
@@ -148,6 +153,9 @@ func (o Options) Validate() error {
 	if o.Platform != "all" && !supported(o.Platform) {
 		return errors.New("platform must be all or an explicitly supported Linux platform")
 	}
+	if o.ShellAnalysis && !o.ShellDelegation {
+		return errors.New("shell-analysis requires shell-delegation")
+	}
 	if o.ABI && !o.Dependencies {
 		return errors.New("ABI validation requires --dependencies")
 	}
@@ -160,6 +168,11 @@ func (o Options) Validate() error {
 		}
 		if _, e := parseArmTarget(o.ARM64Target); e != nil {
 			return e
+		}
+	}
+	if o.TargetProfileHash != "" || o.TargetProfilePlatform != "" {
+		if !validDigest(o.TargetProfileHash) || o.TargetProfilePlatform != o.Platform || o.RequirePlatforms != o.Platform || o.TargetKernel == "" {
+			return errors.New("invalid or mismatched target profile binding")
 		}
 	}
 	if o.TargetKernel != "" {
