@@ -10,6 +10,169 @@ dependency incompatibilities before promotion to production.
 
 [GitHub Marketplace](https://github.com/marketplace/actions/binwake) · [v2.0.0 downloads](https://github.com/Jothirmai/binwake/releases/tag/v2.0.0) · [Release notes](docs/releases/v2.0.0.md) · [Validation evidence](docs/validation.md)
 
+## Benchmark: startup validation on GitHub Actions
+
+Binwake v2.0.0 compared with **[Google Container Structure Test](https://github.com/GoogleContainerTools/container-structure-test/tree/v1.22.1)** (v1.22.1) and
+**[Datadog Tare](https://github.com/DataDog/tare/tree/v0.2.0)** (v0.2.0) on controlled Linux container images using
+`ubuntu-latest` runners, 29 December 2026. These tools solve different problems:
+Binwake checks static startup compatibility, Container Structure Test (CST)
+executes configured commands, and Tare checks image files and policies.
+
+### Registry-to-result wall-clock time
+
+Median seconds across three standard trials on correctly labelled AMD64 images.
+Each comparator is paired with the Binwake measurement from its own runner.
+
+| Compressed image size (approx.) | Binwake (CST run) | CST + Docker pull | Binwake (Tare run) | Tare + OCI acquisition |
+| --- | ---: | ---: | ---: | ---: |
+| 10.7 MiB | 0.051 s | 0.355 s | 0.051 s | 0.071 s |
+| 100.7 MiB | 0.233 s | 1.820 s | 0.324 s | 0.315 s |
+| 350.8 MiB | 0.758 s | 6.889 s | 0.748 s | 0.708 s |
+
+On the largest fixture, Binwake's elapsed time was **about one ninth**
+of CST's Docker-pull-plus-command-test workflow (9.09× elapsed-time ratio).
+Tare's registry-to-result workflow was slightly faster than Binwake in the
+medium and large cases. These are measurements of the configured workflows,
+not a claim of equivalent functionality or universal performance.
+
+### Resource usage: median peak RSS and accounted writes
+
+All values are from the same primary good-image trials above; RSS is in MiB.
+Writes are measured bytes (client and, where applicable, Docker daemon separately).
+
+| Workflow | Image target | Peak client RSS (MiB) | Client writes (B) | Daemon writes (B) |
+| --- | ---: | ---: | ---: | ---: |
+| Binwake (CST run) | 10 MiB | 12.16 | 0 | N/A |
+| CST + Docker pull | 10 MiB | 28.88 | 0 | 13,402,112 |
+| Binwake (Tare run) | 10 MiB | 12.89 | 0 | N/A |
+| Tare + OCI acquisition | 10 MiB | 13.38 | 23,261,184 | N/A |
+| Binwake (CST run) | 100 MiB | 15.04 | 0 | N/A |
+| CST + Docker pull | 100 MiB | 28.85 | 0 | 161,812,480 |
+| Binwake (Tare run) | 100 MiB | 15.78 | 0 | N/A |
+| Tare + OCI acquisition | 100 MiB | 13.63 | 212,049,920 | N/A |
+| Binwake (CST run) | 350 MiB | 15.41 | 0 | N/A |
+| CST + Docker pull | 350 MiB | 28.95 | 0 | 688,566,272 |
+| Binwake (Tare run) | 350 MiB | 16.14 | 0 | N/A |
+| Tare + OCI acquisition | 350 MiB | 14.75 | 736,477,184 | N/A |
+
+CST's corresponding median sampled daemon peak RSS was 168.74, 169.56 and
+232.19 MiB. The daemon baseline includes pre-existing memory; it must not be
+added to client peak RSS as if the two peaks necessarily occurred simultaneously.
+A zero measured client-write count is not a claim of zero physical disk I/O in
+every environment or mode.
+
+### Architecture mismatch controls
+
+The fixtures contain real static Go executables with independently verified ELF
+machine fields. Both declared AMD64 and ARM64 positive and negative controls
+were used for static checks. CST runtime tests were restricted to native AMD64.
+
+| Workflow | Correct controls accepted | Wrong-architecture controls rejected | Result type |
+| --- | ---: | ---: | --- |
+| Binwake registry | 12/12 | 12/12 | Static `ARCH_MISMATCH` |
+| CST + Docker pull | 9/9 | 9/9 | Runtime command failure |
+| Tare + OCI acquisition | 12/12 | 0/12 | Image file-policy result; architecture checking not scored |
+
+Tare was configured to inspect the executable's presence and permissions, not
+to determine ELF machine compatibility. Its successful results on mismatched
+images are not classified as Tare bugs or false negatives for its advertised
+scope. CST provides useful runtime assurance and complements static checks.
+
+<details>
+<summary>Offline and warm-cache measurements, configuration, and limitations</summary>
+
+**Existing local OCI layout (no registry acquisition).**
+
+| Image target | Binwake time / RSS / writes | Tare time / RSS / writes |
+| --- | --- | --- |
+| 10 MiB | 0.041 s / 12.14 MiB / 0 B | 0.051 s / 6.00 MiB / 12,001,280 B |
+| 100 MiB | 0.213 s / 15.14 MiB / 0 B | 0.193 s / 8.75 MiB / 106,377,216 B |
+| 350 MiB | 0.463 s / 15.89 MiB / 0 B | 0.413 s / 9.38 MiB / 368,537,600 B |
+
+**Repeat invocation without clearing Docker images.** These are individual
+warm-control observations, not replicated medians.
+
+| Image target | Binwake (CST run) | CST | Binwake (Tare run) | Tare registry |
+| --- | ---: | ---: | ---: | ---: |
+| 10 MiB | 0.041 s | 0.201 s | 0.051 s | 0.072 s |
+| 100 MiB | 0.242 s | 0.205 s | 0.313 s | 0.308 s |
+| 350 MiB | 0.749 s | 0.254 s | 0.737 s | 0.738 s |
+
+**Test commands and configuration.** The registry pull, command execution and
+required image acquisition are included in wall-clock time; installation is
+excluded. Registry traffic is served over loopback, not a public internet
+connection. Variables below refer to the fixture digest, declared platform and
+scratch paths; the loopback registry is configured as insecure for Docker.
+
+```sh
+binwake check --platform "$platform" --format json "$ref"
+
+docker pull --platform "$platform" "$ref" &&
+  container-structure-test test --image "$ref" --config cst.yaml
+
+# Tare consumes an OCI layout; measure the acquisition step as well.
+crane pull --insecure --format=oci --platform "$platform" "$ref" "$layout" &&
+  tare check -i "$layout" --platform "$platform" tare.yaml
+
+# Offline: compare against the same pre-existing OCI layout.
+binwake check --layout "$layout" --platform "$platform" --format json
+tare check -i "$layout" --platform "$platform" tare.yaml
+```
+
+CST configuration:
+
+```yaml
+schemaVersion: "2.0.0"
+commandTests:
+  - name: startup
+    command: /app
+    expectedOutput: ["benchmark-ok"]
+    exitCode: 0
+```
+
+Tare configuration:
+
+```yaml
+schema_version: 1
+files:
+  - path: /app
+    executable_by: any
+scan:
+  - path: /app
+```
+
+**Measurement methodology.** Fixtures are seeded incompressible payloads
+distributed across layers plus a real executable. Actual compressed layer sizes
+were 10.65–10.71, 100.69–100.75 and 350.80–350.86 MiB. Each primary native
+good/bad case has three standard repetitions; reverse-direction static
+controls have one repetition per size. Docker images and scratch files were
+cleared before standard trials, but general OS page caches were not fully
+reset. No persistent Binwake cache was enabled. Peak client RSS is GNU time
+maximum resident set size, not aggregate process-tree memory. Client writes
+are GNU time filesystem output blocks × 512; daemon writes are separately
+accounted cgroup I/O deltas. Logs are captured in tmpfs.
+
+**Evidence.** GitHub-hosted runner label `ubuntu-latest`, runner image
+`ubuntu26` version `20261214.36.1`, two logical CPUs. Tare comparison run
+52423176225 used AMD EPYC 9V74 (10/100 MiB) and 9V45 (350 MiB).
+Corrected CST comparison run 52423881238 used AMD EPYC 9V45 for all three
+sizes. Original CST trials with a loopback registry TLS mismatch were
+excluded; the corrected run configured the insecure registry and classic
+Docker storage. Docker version 29.4.2 and OCI acquisition helper version
+0.22.1 were recorded. The released Binwake v2.0.0 archive was checksum-verified.
+Full raw workflow artifacts, exact fixture digests and installer logs are
+retained in the separate private benchmark repository; they are not publicly
+accessible at present. These published summary results are maintainer-measured,
+not independently reproduced.
+
+These tests do not establish maximum throughput, performance on arbitrary
+production images, complete ABI coverage, vulnerability-scanning accuracy,
+or equivalence between static and runtime guarantees. Continue to use native
+runtime smoke tests and appropriate image-policy and security tools alongside
+Binwake.
+
+</details>
+
 ## What's new in v2.0.0
 
 - **Native startup validation:** ELF architecture, interpreters, loaders, optional
