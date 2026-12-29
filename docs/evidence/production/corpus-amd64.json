@@ -1,0 +1,400 @@
+{
+  "method": "read-only static inspection; no independent runtime oracle for public images; tags resolved during scan",
+  "platform": "linux/amd64",
+  "attempted": 30,
+  "distinct_resolved_references": 28,
+  "outcomes": {
+    "PASS": 25,
+    "FAIL": 0,
+    "INCONCLUSIVE": 5
+  },
+  "cases": [
+    {
+      "input": "docker.io/library/alpine:3.22",
+      "pinned": "docker.io/library/alpine@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 11.369
+    },
+    {
+      "input": "docker.io/library/busybox:1.37",
+      "pinned": "docker.io/library/busybox@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 11.275
+    },
+    {
+      "input": "docker.io/library/debian:bookworm-slim",
+      "pinned": "docker.io/library/debian@sha256:8fc23199a66929a35c183c2592c022cd5a99f07fd512fc0e1b9cee4b7329fe2c",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 11.323
+    },
+    {
+      "input": "docker.io/library/ubuntu:24.04",
+      "pinned": "docker.io/library/ubuntu@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 11.221
+    },
+    {
+      "input": "docker.io/library/redis:7-alpine",
+      "pinned": "docker.io/library/redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 12.297
+    },
+    {
+      "input": "docker.io/library/nginx:alpine",
+      "pinned": "docker.io/library/nginx@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 12.65
+    },
+    {
+      "input": "docker.io/library/python:3.12-alpine",
+      "pinned": "docker.io/library/python@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 10.172
+    },
+    {
+      "input": "docker.io/library/node:22-alpine",
+      "pinned": "docker.io/library/node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 12.626
+    },
+    {
+      "input": "docker.io/library/postgres:16-alpine",
+      "pinned": "docker.io/library/postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 17.354
+    },
+    {
+      "input": "docker.io/library/mariadb:11",
+      "pinned": "docker.io/library/mariadb@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 16.704
+    },
+    {
+      "input": "docker.io/library/memcached:alpine",
+      "pinned": "docker.io/library/memcached@sha256:6cddaa7796e9322de7ca2778b48ed7878c51b6514acaa68773f3282a75c76f32",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 12.778
+    },
+    {
+      "input": "docker.io/library/rabbitmq:4-alpine",
+      "pinned": "docker.io/library/rabbitmq@sha256:6b36488af8179e0b1abf9141d6997abfb01001e10942beca17944a019f3e398c",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 14.316
+    },
+    {
+      "input": "docker.io/library/golang:1.25-alpine",
+      "pinned": "docker.io/library/golang@sha256:1ae0735f00daffa3aaf1363a5184c0d2dc55c78e3db4ec70241cdac97bf84b59",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 13.823
+    },
+    {
+      "input": "docker.io/library/httpd:alpine",
+      "pinned": "docker.io/library/httpd@sha256:5f1037c652aeef1cba075073b478cccb3427c3926acf939f838f3eba33425b34",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 12.52
+    },
+    {
+      "input": "docker.io/library/traefik:v3.5",
+      "pinned": "docker.io/library/traefik@sha256:16acb89c6db341182970d6fdafece31303b0a380a8ed7aa51682e225229bf1d2",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 12.69
+    },
+    {
+      "input": "docker.io/library/haproxy:alpine",
+      "pinned": "docker.io/library/haproxy@sha256:41d4b184a81d499ecd2fbb5cd3e268a7c93d7c0a4398c26133e1efada4766cd4",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 9.291
+    },
+    {
+      "input": "docker.io/library/registry:2",
+      "pinned": "docker.io/library/registry@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 11.193
+    },
+    {
+      "input": "docker.io/library/caddy:2-alpine",
+      "pinned": "docker.io/library/caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 10.853
+    },
+    {
+      "input": "docker.io/library/eclipse-temurin:21-jre-alpine",
+      "pinned": "docker.io/library/eclipse-temurin@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 17.973
+    },
+    {
+      "input": "docker.io/library/rust:1-alpine",
+      "pinned": "docker.io/library/rust@sha256:5ae9033c41e3c7a416c4f3bb2599be3c4362c479c87001242cb51f0a7146837d",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 26.971
+    },
+    {
+      "input": "docker.io/library/ruby:3.4-alpine",
+      "pinned": "docker.io/library/ruby@sha256:9dcabcff41be1383e226da7504827406e535d3b694763881608240759dc68cdc",
+      "status": "INCONCLUSIVE",
+      "exit": 2,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "LIBRARY_VERSION_UNSUPPORTED"
+      ],
+      "elapsed_seconds": 11.892
+    },
+    {
+      "input": "docker.io/library/php:8.4-cli-alpine",
+      "pinned": "docker.io/library/php@sha256:c9d55046ede7de592a7af08e95bad3d634c9872042ecc4dfc6c86309dc7a3f0e",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 13.215
+    },
+    {
+      "input": "docker.io/library/bash:5",
+      "pinned": "docker.io/library/bash@sha256:86e6fc84d9b6aee1501da6eeaf3b5c89b7c3dc2b57de12fa4c642d02f8b66fd1",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 9.032
+    },
+    {
+      "input": "docker.io/library/amazonlinux:2023",
+      "pinned": "docker.io/library/amazonlinux@sha256:e07470f44106801bb05869f234fb902712e1aaf5dc6c55d57bfe0c098caab92c",
+      "status": "INCONCLUSIVE",
+      "exit": 2,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "CPU_TARGET_UNSPECIFIED"
+      ],
+      "elapsed_seconds": 13.927
+    },
+    {
+      "input": "docker.io/library/fedora:42",
+      "pinned": "docker.io/library/fedora@sha256:99e203b80b1c3d8f7e161ec10a68fd02b081ef83a3963553e513c82846b97814",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 13.27
+    },
+    {
+      "input": "docker.io/library/rockylinux:9",
+      "pinned": "docker.io/library/rockylinux@sha256:03303863808e9cd79f0c58c833db3e5f9cde9f2abe16804a267b05dc54af86e4",
+      "status": "INCONCLUSIVE",
+      "exit": 2,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_METADATA_INCOMPLETE"
+      ],
+      "elapsed_seconds": 12.647
+    },
+    {
+      "input": "docker.io/library/consul:1.20",
+      "pinned": null,
+      "status": "INCONCLUSIVE",
+      "exit": 2,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "INSPECTION_ERROR",
+        "REQUIRED_PLATFORM_UNVERIFIED"
+      ],
+      "elapsed_seconds": 5.23
+    },
+    {
+      "input": "docker.io/library/vault:1.18",
+      "pinned": null,
+      "status": "INCONCLUSIVE",
+      "exit": 2,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "INSPECTION_ERROR",
+        "REQUIRED_PLATFORM_UNVERIFIED"
+      ],
+      "elapsed_seconds": 6.73
+    },
+    {
+      "input": "docker.io/library/docker:28-cli",
+      "pinned": "docker.io/library/docker@sha256:625d9431a9f54c5a2bc90f24f0e1c3d55b1349fd857dd85035f98c2c9acbdd4d",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 15.009
+    },
+    {
+      "input": "docker.io/library/mongo:8",
+      "pinned": "docker.io/library/mongo@sha256:34be06c7f5c32c92e765027e9a06b6dd7765906e724a809e3e988155695bf236",
+      "status": "PASS",
+      "exit": 0,
+      "platform": "linux/amd64",
+      "tool_version": "v4.0.0-dev.f170f7b",
+      "codes": [
+        "ABI_SYMBOL_INVENTORY_MATCH",
+        "STARTUP_DEPENDENCIES_MATCH"
+      ],
+      "elapsed_seconds": 21.128
+    }
+  ]
+}

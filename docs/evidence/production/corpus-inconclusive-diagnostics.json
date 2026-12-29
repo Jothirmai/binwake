@@ -1,0 +1,71 @@
+[
+  {
+    "image": "ruby",
+    "platform": "amd64",
+    "findings": [
+      {
+        "code": "LIBRARY_VERSION_UNSUPPORTED",
+        "message": "GNU version requirements under non-glibc loader are not modeled",
+        "path": "/usr/local/lib/libruby.so.3.4.13"
+      }
+    ]
+  },
+  {
+    "image": "ruby",
+    "platform": "arm64",
+    "findings": [
+      {
+        "code": "LIBRARY_VERSION_UNSUPPORTED",
+        "message": "GNU version requirements under non-glibc loader are not modeled",
+        "path": "/usr/local/lib/libruby.so.3.4.13"
+      }
+    ]
+  },
+  {
+    "image": "amazonlinux",
+    "platform": "amd64",
+    "findings": [
+      {
+        "code": "CPU_TARGET_UNSPECIFIED",
+        "message": "ELF declares an elevated x86 ISA requirement; specify --amd64-level",
+        "path": "/usr/bin/bash",
+        "remediation": "Declare the actual target CPU profile and rebuild with a compatible compiler ISA baseline."
+      }
+    ]
+  },
+  {
+    "image": "amazonlinux",
+    "platform": "arm64",
+    "findings": [
+      {
+        "code": "LIBRARY_SEARCH_UNSUPPORTED",
+        "message": "cache entry depends on CPU capability or kernel version: libc.so.6",
+        "path": "/usr/bin/bash"
+      }
+    ]
+  },
+  {
+    "image": "rockylinux",
+    "platform": "amd64",
+    "findings": [
+      {
+        "code": "ABI_METADATA_INCOMPLETE",
+        "message": "local relocation symbol",
+        "path": "/usr/bin/bash",
+        "remediation": "Review the inspection limits and unsupported metadata; increase bounds only for trusted workloads or retain an independent runtime gate."
+      }
+    ]
+  },
+  {
+    "image": "rockylinux",
+    "platform": "arm64",
+    "findings": [
+      {
+        "code": "ABI_METADATA_INCOMPLETE",
+        "message": "local relocation symbol",
+        "path": "/usr/bin/bash",
+        "remediation": "Review the inspection limits and unsupported metadata; increase bounds only for trusted workloads or retain an independent runtime gate."
+      }
+    ]
+  }
+]

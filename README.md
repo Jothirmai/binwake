@@ -1,12 +1,51 @@
 # Binwake
 
-**Catch native container startup incompatibilities before deployment.**
+**Detect cross-architecture and native startup failures before container deployment.**
 
-Binwake is a read-only CI check for published container images. It compares each selected Linux AMD64/ARM64 manifest and image configuration against the actual configured startup executable and its recognized interpreter / ELF loader chain. It does not execute image code or require a Docker daemon.
+Binwake is a daemonless, read-only container startup compatibility gate for CI/CD.
+It inspects registry images and offline OCI artifacts, verifies their digests,
+and checks the native executable and interpreter chain without running target
+code. Catch architecture mismatches, missing loaders, and selected ABI or
+dependency incompatibilities before promotion to production.
 
-Unlike image format validation or a file-existence assertion, Binwake can distinguish an executable built for the wrong CPU from a compatible one. It is complementary to vulnerability scanners, Tare dependency checks, and native container smoke tests.
+[GitHub Marketplace](https://github.com/marketplace/actions/binwake) · [v2.0.0 downloads](https://github.com/Jothirmai/binwake/releases/tag/v2.0.0) · [Release notes](docs/releases/v2.0.0.md) · [Validation evidence](docs/validation.md)
 
-[GitHub Marketplace](https://github.com/marketplace/actions/binwake) · [v1.0.1 downloads](https://github.com/Jothirmai/binwake/releases/tag/v1.0.1) · [Validation evidence](docs/validation.md)
+## What's new in v2.0.0
+
+- **Native startup validation:** ELF architecture, interpreters, loaders, optional
+  shared-library graphs, GNU versions, relocation-symbol availability and
+  explicitly declared CPU requirements.
+- **Artifact policies:** check registry digests, offline OCI directories and
+  archives; assert image files, permissions and configuration; enforce a
+  whiteout-aware discarded-payload budget.
+- **Deployment contracts:** inspect rendered Kubernetes launch context, signed
+  digest-bound evidence and optional admission enforcement.
+- **CI-native evidence:** JSON, JUnit, SARIF and optional CycloneDX 1.6 observed
+  startup inventory, multi-platform policies, comparisons and verified caching.
+- **Trust boundaries:** static checks never execute target code; separate trusted
+  native and cross-platform Docker smoke checks are optional.
+
+The original startup check and exit codes remain the defaults. Broader checks
+are opt-in. Binwake complements native smoke tests, package SBOM tools and
+vulnerability scanners; it does not replace them.
+
+### Quick start
+
+```yaml
+- name: Check multi-platform startup before deployment
+  uses: Jothirmai/binwake@v2.0.0
+  with:
+    image: registry.example.com/team/app@${{ steps.build.outputs.digest }}
+    require-platforms: linux/amd64,linux/arm64
+    dependencies: 'true'
+    abi: 'true'
+```
+
+Pin the action to the reviewed release commit SHA for production supply-chain
+hygiene. See the [startup contract guide](docs/startup-contract.md),
+[CI integrations](docs/ci-integrations.md) and
+[competitive coverage](docs/competitive-validation.md) for policy examples and
+precise limitations.
 
 ## Try Binwake without changing your release pipeline
 
@@ -38,7 +77,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check startup compatibility
-        uses: Jothirmai/binwake@1ad5f317eb7a62f32be21cd5a1ffe956df145e22 # v1.0.1
+        uses: Jothirmai/binwake@v2.0.0
         with:
           image: ${{ inputs.image }}
           platform: ${{ inputs.platform }}
@@ -52,7 +91,7 @@ Found a false positive, unexpected result, or useful integration? [Open an issue
 
 ## Install
 
-Download the Linux AMD64 or ARM64 release archive, verify the published SHA-256 checksum, and extract `binwake` somewhere on your PATH.
+Download the matching Linux AMD64, ARM64, RISC-V 64, PPC64LE or s390x release archive, verify the published SHA-256 checksum, and extract `binwake` somewhere on your PATH.
 
 Build locally with Go 1.25 or newer:
 
@@ -93,11 +132,11 @@ Expected result: exit 1, `ARCH_MISMATCH`, expected ARM64 but actual executable A
 
 ### GitHub Actions
 
-After the first release has passed CI, use the published action. Pin it to a reviewed commit SHA for strongest supply-chain hygiene.
+Use the published action. Pin it to a reviewed commit SHA for strongest supply-chain hygiene.
 
 ```yaml
 - name: Validate the pushed image
-  uses: Jothirmai/binwake@v1.0.1
+  uses: Jothirmai/binwake@v2.0.0
   with:
     image: registry.example.com/team/app@${{ steps.build.outputs.digest }}
     platform: all
@@ -107,9 +146,87 @@ Run this after building and pushing a candidate image, **before** promoting its 
 
 The action also accepts optional `max-compressed`, `max-uncompressed`, `max-entries`, and `max-images` inputs with the same limits as the CLI. Keep defaults unless a larger image needs a higher budget. For example, `max-compressed: '734003200'` allows up to 700 MiB per inspected image.
 
-The `all` platform setting inspects supported platforms that actually exist; it does not require both AMD64 and ARM64 to be present. For a release that must ship both architectures, run two explicit checks, one with `platform: linux/amd64` and another with `platform: linux/arm64`.
+The `all` platform setting inspects supported platforms that actually exist; it does not require both AMD64 and ARM64 to be present. For a release that must ship both architectures, set `require-platforms: linux/amd64,linux/arm64`.
  
-The action exposes `report` (the JSON file path) and `exit-code`. If desired, use your normal artifact-upload step with `if: always()` to retain that report. For private registries, authenticate before the action. Linux runners are the supported v1 release environment.
+The action exposes `report`, `junit`, `sarif`, `binary`, `exit-code`, and optional `cyclonedx` output. If desired, use your normal artifact-upload step with `if: always()` to retain that report. For private registries, authenticate before the action. Linux runners are the supported release environment.
+
+## Dependency, ABI and startup policy
+
+The original startup check remains the default. Opt into the broader static checks:
+
+```sh
+binwake check --dependencies --shell-delegation \
+  --require-platforms linux/amd64,linux/arm64 --format json IMAGE
+binwake check --dependencies --layout ./image-layout
+```
+
+In GitHub Actions, pin a reviewed release commit and set the inputs:
+
+```yaml
+- uses: Jothirmai/binwake@REVIEWED_COMMIT_SHA
+  with:
+    image: registry.example.com/team/app@sha256:YOUR_DIGEST
+    dependencies: 'true'
+    shell-delegation: 'true'
+    require-platforms: linux/amd64,linux/arm64
+```
+
+### Dependency and ABI checks
+
+Binwake reads ELF64 `PT_DYNAMIC` records and file-backed string/version tables
+without section headers, recursively resolves supported `DT_NEEDED` names
+against the merged OCI filesystem, and checks GNU version requirements against
+the identified provider's version definitions. Shared libraries may have zero
+entry points and need not have execute bits. The report includes the requesting
+object, needed name, resolved path, architecture, layer, checksum and process
+root; reused dependencies and cycles retain their graph edges.
+
+Supported search behavior includes explicit paths, image `LD_LIBRARY_PATH`,
+glibc RPATH inheritance and per-object RUNPATH, modern/compatibility glibc
+1.1 cache tables, known standard glibc default-directory profiles recognized
+from the loader's read-only data, and musl default/custom path files with
+inherited RPATH/RUNPATH. The default-directory profile is a bounded recognition
+of standard loader data, not proof that arbitrary loader code implements those
+semantics. Native machine class, ELF byte order, OS/ABI identification and
+reserved native machine flags are checked within this scope.
+
+Examples of confirmed failures are missing explicit library paths, a wrong
+architecture explicit shared object and absent non-weak GNU version definitions
+on a versioned provider. Deep checks additionally handle RISC-V, PPC64LE ELFv2 and big-endian s390x within their modeled ABI scope. Supported modern x86-64 glibc hardware-capability selection requires an explicitly declared target CPU level; kernel-dependent cache entries require `--target-kernel`. Unsupported cache formats, legacy hardware-capability selection, ambiguous symlink origins, custom loader
+layouts, unversioned providers, unsupported dynamic tokens, secure execution
+and preloading/auditing are INCONCLUSIVE where they prevent a reliable check.
+No claim is made about exact runtime symbol binding, arbitrary `dlopen`,
+CPU-specific instruction execution, or runtime environment overrides.
+
+### Shell delegation and platform policy
+
+With `--shell-delegation`, a recognized shell shebang or literal `sh -c`
+startup command can delegate to a fixed executable. The bounded grammar accepts
+one unconditional `exec` command, optional `set -e` / `set -eu`, whole-line
+comments, simple literal arguments and optional final `"$@"` forwarding.
+It never expands variables, executes statements, follows shell conditionals or
+evaluates arbitrary scripts. Unsupported shell bodies are INCONCLUSIVE. A shell
+invoked with a script argument rather than a shebang is outside this grammar.
+
+With `--require-platforms`, an explicitly required selected native platform
+must be inspected. A confirmed absent platform fails with
+`REQUIRED_PLATFORM_MISSING`; incomplete index inspection is inconclusive.
+The existing JSON schema is additive: `checks`, `required_platforms`,
+`required_by`, `needed`, and `process` describe enabled checks and graph edges.
+
+### Resource bounds and evidence
+
+Per ELF, the retained prefix is bounded to 16 MiB, dynamic entries to 4,096,
+needed names to 256, GNU version auxiliary records to 2,048, and string contents
+to 64 KiB. Glibc cache input is capped at 8 MiB and 65,536 entries; decoded cache
+metadata is capped at 16 MiB. Each image has a 64 MiB metadata budget, and each
+startup graph is bounded to 4,096 dependency edges and 8,192 version requirements.
+Shell bodies are limited to the 64 KiB header prefix. Original image byte,
+entry, time, and metadata-work limits remain in force. No target code runs.
+
+See [v2 validation evidence](docs/v2-validation.md) and [development scope](docs/v2-roadmap.md).
+Keep native smoke tests and security scans: successful static checks are not a
+guarantee that a container starts or behaves correctly.
 
 ## Result contract
 
@@ -126,14 +243,14 @@ JSON schema version 1 includes root / child manifest digests, platform, startup 
 
 ## Scope and limitations
 
-- Native Linux AMD64 (baseline) and ARM64 (baseline / v8) only; unsupported CPU variants are reported as skipped. A 32-bit compatibility executable is inconclusive; this depends on the actual host kernel. Custom binfmt handlers/emulation are not modeled.
+- The default `all` selection covers Linux AMD64 and ARM64; RISC-V 64, PPC64LE and s390x are explicitly selectable within their modeled ABI scope. Unsupported CPU variants are reported as skipped. A 32-bit compatibility executable is inconclusive; this depends on the actual host kernel. Custom binfmt handlers/emulation are not modeled.
 - Inspects ENTRYPOINT, or CMD when ENTRYPOINT is empty. Handles absolute paths, image WorkingDir-relative paths and bare commands with an explicit image PATH. If bare PATH is absent, report INCONCLUSIVE rather than guessing runtime injection.
 - Supports standard ELF architecture / bounded program-header inspection, PT_INTERP loaders, script shebangs and simple `/usr/bin/env program` indirection. Complex env options / unusual header layouts are inconclusive.
-- Virtual OCI filesystem applies ordinary and opaque whiteouts, directories, relative / absolute symbolic links and hardlinks. It never extracts files to the host. Layer media types: gzip, zstd and uncompressed tar. Unrecognized or non-distributable media and external descriptor URLs are incomplete.
-- Checks image/manifest/layer SHA-256 and layer DiffID against the bytes received; no trust claim about the publisher or cryptographic signature.
+- Virtual OCI filesystem applies ordinary and opaque whiteouts, directories, relative / absolute symbolic links and hardlinks. It never extracts image-layer files to the host. OCI archive staging copies only bounded layout metadata and content-addressed blobs to a private temporary directory. Layer media types: gzip, zstd and uncompressed tar. Unrecognized or non-distributable media and external descriptor URLs are incomplete.
+- Checks image/manifest/layer SHA-256 and layer DiffID against the bytes received; verification of publisher identity or signed evidence is a separate opt-in operation.
 - Resource limits default to 512 MiB compressed, 2 GiB uncompressed and 250,000 tar entries per platform; 32 runnable image descriptors, bounded metadata work, and a three-minute timeout. Limits are configurable via CLI. Large or unsupported cases fail closed rather than silently passing.
-- **Not a runtime-health, security, or comprehensive shared-library scanner.** It does not execute shell bodies, discover arbitrary subsequent processes, resolve DT_NEEDED libraries, evaluate effective UID/GID, capabilities, mounts, entrypoint overrides you did not supply, or guarantee that the program starts successfully. Continue running native smoke tests and security scans.
-- Use with public or authorized private registries. It follows standard registry redirects for artifact retrieval; it never pushes, deletes or modifies registry artifacts. Run on a system with appropriate registry access.
+- **Not a runtime-health, security, or comprehensive shared-library scanner.** It does not execute shell bodies, discover arbitrary subsequent processes, resolve DT_NEEDED libraries in the default mode (enable dependency checks), model arbitrary capabilities, mounts, entrypoint overrides you did not supply, or guarantee that the program starts successfully. Continue running native smoke tests and security scans.
+- Use with public or authorized private registries. It follows standard registry redirects for artifact retrieval; static checks never push, delete or modify registry artifacts; explicit evidence publication is a separate operation. Run on a system with appropriate registry access.
 
 ## Development and release
 
@@ -142,9 +259,15 @@ go mod verify
 go vet ./...
 go test -race -count=1 -cover ./...
 go test ./internal/binwake -run '^$' -fuzz FuzzInspectHeader -fuzztime 5s -parallel 2
-bash scripts/build-release.sh v1.0.0
+bash scripts/build-release.sh v2.0.0
 ```
 
-CI tests on native Linux AMD64 and ARM64 runners, including packaged executable smoke tests, and exercises the composite Action against a loopback fixture registry. After all gates pass on main, CI publishes a new VERSION (only if it does not already have a release), with Linux AMD64 and ARM64 archives, SHA-256 checksums and third-party notices using Go 1.27.5. Builds with the same toolchain and source produce reproducible archives. The local test suite includes a read-only loopback registry with Basic authentication, virtual filesystem edge cases, supported compression, integrity failures and native startup-chain checks. The optional real-image verification script uses only public immutable image reads.
+CI tests on native Linux AMD64 and ARM64 runners, including packaged executable smoke tests, and exercises the composite Action against a loopback fixture registry. After all gates pass on main, CI publishes a new VERSION (only if it does not already have a release), with Linux AMD64, ARM64, RISC-V 64, PPC64LE and s390x archives, SHA-256 checksums and third-party notices using Go 1.27.5. Builds with the same toolchain and source produce reproducible archives. The local test suite includes a read-only loopback registry with Basic authentication, virtual filesystem edge cases, supported compression, integrity failures and native startup-chain checks. The optional real-image verification script uses only public immutable image reads.
 
 License: Apache-2.0.
+
+### Production-readiness extension
+
+See [production-readiness](docs/production-readiness.md) for canonical deployment-bound admission, signed evidence lifecycle, OCI referrers, optional native runtime evidence, persistent verified cache, additional architecture headers, policy/batch commands, verified release installation and corpus tooling.
+
+New optional image assertions, OCI archive input, layer-payload gate, CycloneDX startup inventory, and cross-platform runtime evidence: see [competitive coverage](docs/competitive-validation.md).

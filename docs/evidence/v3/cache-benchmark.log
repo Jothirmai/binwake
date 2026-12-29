@@ -1,0 +1,11 @@
+goos: linux
+goarch: amd64
+pkg: binwake/internal/binwake
+BenchmarkVerifiedLayerCache/cold-9         	     141	   2738293 ns/op	  220067 B/op	     301 allocs/op
+BenchmarkVerifiedLayerCache/cold-9         	     128	   2756661 ns/op	  220349 B/op	     302 allocs/op
+BenchmarkVerifiedLayerCache/cold-9         	     141	   3077735 ns/op	  220624 B/op	     303 allocs/op
+BenchmarkVerifiedLayerCache/warm-9         	    5826	     60306 ns/op	   16503 B/op	     158 allocs/op
+BenchmarkVerifiedLayerCache/warm-9         	    6463	     61671 ns/op	   16515 B/op	     158 allocs/op
+BenchmarkVerifiedLayerCache/warm-9         	    8414	     67244 ns/op	   16524 B/op	     158 allocs/op
+PASS
+ok  	binwake/internal/binwake	3.393s

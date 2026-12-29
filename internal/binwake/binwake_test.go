@@ -66,7 +66,7 @@ func link(n, target string) item {
 	return item{name: n, kind: tar.TypeSymlink, mode: 0777, link: target}
 }
 func hard(n, target string) item { return item{name: n, kind: tar.TypeLink, mode: 0755, link: target} }
-func tarBytes(t *testing.T, items ...item) []byte {
+func tarBytes(t testing.TB, items ...item) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	w := tar.NewWriter(&buf)
@@ -86,12 +86,12 @@ func tarBytes(t *testing.T, items ...item) []byte {
 }
 
 type fixture struct {
-	t         *testing.T
+	t         testing.TB
 	dir       string
 	manifests []v1.Descriptor
 }
 
-func newFixture(t *testing.T) *fixture {
+func newFixture(t testing.TB) *fixture {
 	t.Helper()
 	d := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(d, "blobs", "sha256"), 0755); err != nil {
@@ -468,7 +468,7 @@ func TestConservativeResults(t *testing.T) {
 		fs.nodes["/d"] = &node{kind: tar.TypeDir}
 		fs.nodes["/d/x"] = &node{kind: tar.TypeReg}
 		fs.workLeft = 1
-		if err := fs.remove("/d", true); err == nil {
+		if err := fs.remove("/d", true, ""); err == nil {
 			t.Fatal("unbounded metadata removal")
 		}
 	})

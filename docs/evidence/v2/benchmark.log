@@ -1,0 +1,12 @@
+goos: linux
+goarch: amd64
+pkg: binwake/internal/binwake
+cpu: AMD EPYC 9V74 80-Core Processor
+BenchmarkDependencyScan/legacy-9         	    1324	   1179842 ns/op	 1363273 B/op	    1194 allocs/op
+BenchmarkDependencyScan/legacy-9         	    1675	    970589 ns/op	 1363082 B/op	    1193 allocs/op
+BenchmarkDependencyScan/legacy-9         	    1549	    816737 ns/op	 1363311 B/op	    1194 allocs/op
+BenchmarkDependencyScan/dependencies-9   	    1509	   1100998 ns/op	 1408332 B/op	    1667 allocs/op
+BenchmarkDependencyScan/dependencies-9   	    1119	   1043415 ns/op	 1408356 B/op	    1667 allocs/op
+BenchmarkDependencyScan/dependencies-9   	    1290	    854654 ns/op	 1408615 B/op	    1667 allocs/op
+PASS
+ok  	binwake/internal/binwake	8.945s

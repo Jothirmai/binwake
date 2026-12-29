@@ -1,0 +1,14 @@
+{
+  "method": "Docker Hub public tag metadata, distinct digest references; metadata discovery is not an image scan or compatibility result",
+  "count": 550,
+  "repositories": 30,
+  "errors": [],
+  "index_files": [
+    "corpus-index-1.json",
+    "corpus-index-2.json",
+    "corpus-index-3.json",
+    "corpus-index-4.json",
+    "corpus-index-5.json",
+    "corpus-index-6.json"
+  ]
+}

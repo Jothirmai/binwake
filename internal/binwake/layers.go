@@ -26,6 +26,8 @@ func (c contextReader) Read(p []byte) (int, error) {
 	}
 	return c.r.Read(p)
 }
+func shaBytes(data []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(data)) }
+
 func checkDigest(want v1.Hash, data []byte) error {
 	got := fmt.Sprintf("sha256:%x", sha256.Sum256(data))
 	if want.Algorithm != "sha256" || got != want.String() {
@@ -34,7 +36,7 @@ func checkDigest(want v1.Hash, data []byte) error {
 	return nil
 }
 
-func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.Hash, maxRaw int64, maxEntries int) (entries []layerEntry, rawBytes int64, err error) {
+func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.Hash, maxRaw int64, maxEntries int, metadataLeft *int64, dependencies, shellDelegation bool, o Options) (entries []layerEntry, rawBytes int64, err error) {
 	if desc.Size < 0 || desc.Digest.Algorithm != "sha256" || diff.Algorithm != "sha256" {
 		return nil, 0, fmt.Errorf("unsupported layer descriptor or digest")
 	}
@@ -73,6 +75,7 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 	rh := sha256.New()
 	uncompressed := io.TeeReader(limit, rh)
 	tr := tar.NewReader(uncompressed)
+	hashAll := o.hashAllFiles()
 	for {
 		h, e := tr.Next()
 		if e == io.EOF {
@@ -92,7 +95,13 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 			if h.Typeflag != tar.TypeDir {
 				return nil, 0, fmt.Errorf("non-directory root tar entry")
 			}
-			entries = append(entries, layerEntry{name: name, n: &node{kind: tar.TypeDir}})
+			root := &node{kind: tar.TypeDir, mode: h.Mode, uid: h.Uid, gid: h.Gid, layer: desc.Digest.String()}
+			for key := range h.PAXRecords {
+				if strings.Contains(key, "acl") {
+					root.acl = true
+				}
+			}
+			entries = append(entries, layerEntry{name: name, n: root})
 			continue
 		}
 		bn := path.Base(name)
@@ -100,7 +109,7 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 			return nil, 0, fmt.Errorf("invalid or nonempty OCI whiteout")
 		}
 		if bn == ".wh..wh..opq" {
-			entries = append(entries, layerEntry{name: path.Dir(name), opaque: true})
+			entries = append(entries, layerEntry{name: path.Dir(name), opaque: true, removalLayer: desc.Digest.String()})
 			continue
 		}
 		if strings.HasPrefix(bn, ".wh.") {
@@ -108,13 +117,22 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 			if target == "" || target == "." || target == ".." {
 				return nil, 0, fmt.Errorf("invalid whiteout")
 			}
-			entries = append(entries, layerEntry{name: path.Join(path.Dir(name), target), whiteout: true})
+			entries = append(entries, layerEntry{name: path.Join(path.Dir(name), target), whiteout: true, removalLayer: desc.Digest.String()})
 			continue
 		}
-		n := &node{kind: h.Typeflag, mode: h.Mode, link: h.Linkname, layer: desc.Digest.String()}
+		n := &node{kind: h.Typeflag, mode: h.Mode, uid: h.Uid, gid: h.Gid, link: h.Linkname, layer: desc.Digest.String()}
+		for key := range h.PAXRecords {
+			if strings.Contains(key, "acl") || strings.Contains(key, "posix_acl") {
+				n.acl = true
+			}
+			if key == "SCHILY.xattr.security.capability" || key == "LIBARCHIVE.xattr.security.capability" {
+				n.secureExec = true
+			}
+		}
 		switch h.Typeflag {
 		case tar.TypeReg, tar.TypeRegA:
 			n.kind = tar.TypeReg
+			n.size = h.Size
 			if h.Size < 0 || h.Size > maxRaw {
 				return nil, 0, fmt.Errorf("file size exceeds inspection limit")
 			}
@@ -127,9 +145,77 @@ func readLayer(ctx context.Context, layer v1.Layer, desc v1.Descriptor, diff v1.
 				return nil, 0, e
 			}
 			n.exe = inspectHeader(head, h.Size)
+			if shellDelegation && shellInterpreter(n.exe) {
+				plan := inspectShell(n.exe, head, h.Size)
+				*metadataLeft -= int64(128 + len(plan.target) + len(plan.problem))
+				n.shell = &plan
+			}
+			if dependencies && cacheCandidate(head) {
+				end := min(h.Size, maxCacheSize)
+				if end > int64(len(head)) {
+					extra := make([]byte, int(end)-len(head))
+					if _, e = io.ReadFull(tr, extra); e != nil {
+						return nil, 0, e
+					}
+					head = append(head, extra...)
+				}
+				cache := inspectCache(head, h.Size)
+				*metadataLeft -= cache.cost
+				n.cache = &cache
+			}
+			if dependencies && (path.Base(name) == "ld-musl-x86_64.path" || path.Base(name) == "ld-musl-aarch64.path" || path.Base(name) == "ld-musl-riscv64.path" || path.Base(name) == "ld-musl-powerpc64le.path" || path.Base(name) == "ld-musl-s390x.path") && h.Size <= 4096 {
+				n.muslPath = string(head)
+				n.muslPathKnown = true
+				*metadataLeft -= int64(len(head)) + 64
+			}
+			if metadataLeft != nil && *metadataLeft < 0 {
+				return nil, 0, fmt.Errorf("loader metadata budget exceeded")
+			}
+			if dependencies && n.exe.format == "ELF" {
+				object := elfObjectHeader(head, h.Size, false)
+				if (o.ABI || object.dynamic || object.uncertain) && h.Size > int64(len(head)) {
+					// Keep only one bounded ELF prefix in memory at a time.
+					end := min(h.Size, dynamicPrefixLimit)
+					extra := make([]byte, int(end)-len(head))
+					if _, e = io.ReadFull(tr, extra); e != nil {
+						return nil, 0, e
+					}
+					head = append(head, extra...)
+				}
+				n.exe = inspectHeader(head, h.Size)
+				info := inspectDynamic(head, h.Size)
+				*metadataLeft -= info.cost()
+				if *metadataLeft < 0 {
+					return nil, 0, fmt.Errorf("ELF dependency metadata budget exceeded")
+				}
+				n.dyn = &info
+				if o.ABI {
+					a := inspectABI(head, h.Size, info)
+					n.abi = &a
+					*metadataLeft -= a.cost()
+					if *metadataLeft < 0 {
+						return nil, 0, fmt.Errorf("ABI metadata budget exceeded")
+					}
+				}
+			}
+			if o.Scope != "" && archiveCandidate(name) {
+				if h.Size <= maxArchiveBytes && h.Size > int64(len(head)) {
+					extra := make([]byte, int(h.Size)-len(head))
+					if _, e = io.ReadFull(tr, extra); e != nil {
+						return nil, 0, e
+					}
+					head = append(head, extra...)
+				}
+				a := inspectArchive(head, h.Size)
+				n.archive = &a
+				*metadataLeft -= a.cost()
+				if *metadataLeft < 0 {
+					return nil, 0, fmt.Errorf("archive metadata budget exceeded")
+				}
+			}
 			// Hash startup candidates to provide exact reproducible evidence.
 			// For other files, tar.Next drains the remainder without retaining it.
-			if n.exe.format != "unknown" || n.mode&0111 != 0 {
+			if n.exe.format != "unknown" || n.mode&0111 != 0 || hashAll {
 				hh := sha256.New()
 				_, _ = hh.Write(head)
 				if _, e = io.Copy(hh, tr); e != nil {
@@ -183,7 +269,16 @@ func loadFS(ctx context.Context, img v1.Image, m *v1.Manifest, cfg *v1.ConfigFil
 		compressed += d.Size
 	}
 	fs := newFS(o.MaxEntries)
+	fs.options = o
+	fs.dependencies = o.Dependencies
+	fs.shellDelegation = o.ShellDelegation
+	var metadataBudget int64 = 64 << 20
+	var metadataLeft *int64
+	if o.Dependencies || o.ShellDelegation || o.Scope != "" {
+		metadataLeft = &metadataBudget
+	}
 	count := 0
+	var accounting LayerAccounting
 	for i, d := range m.Layers {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -191,20 +286,58 @@ func loadFS(ctx context.Context, img v1.Image, m *v1.Manifest, cfg *v1.ConfigFil
 		if count >= o.MaxEntries {
 			return nil, fmt.Errorf("entry limit exceeded")
 		}
-		l, err := img.LayerByDigest(d.Digest)
-		if err != nil {
-			return nil, err
+		var entries []layerEntry
+		var n int64
+		var err error
+		if o.Cache != nil {
+			entries, n, err = o.Cache.read(ctx, img, d, cfg.RootFS.DiffIDs[i], o.MaxUncompressed-r.UncompressedBytes, o.MaxEntries-count, metadataLeft, o)
+		} else if o.DiskCache != nil {
+			entries, n, err = o.DiskCache.read(ctx, img, d, cfg.RootFS.DiffIDs[i], o.MaxUncompressed-r.UncompressedBytes, o.MaxEntries-count, metadataLeft, o)
+		} else {
+			var l v1.Layer
+			l, err = img.LayerByDigest(d.Digest)
+			if err == nil {
+				entries, n, err = readLayer(ctx, l, d, cfg.RootFS.DiffIDs[i], o.MaxUncompressed-r.UncompressedBytes, o.MaxEntries-count, metadataLeft, o.Dependencies, o.ShellDelegation, o)
+			}
 		}
-		entries, n, err := readLayer(ctx, l, d, cfg.RootFS.DiffIDs[i], o.MaxUncompressed-r.UncompressedBytes, o.MaxEntries-count)
 		if err != nil {
 			return nil, fmt.Errorf("layer %s: %w", d.Digest, err)
 		}
 		r.CompressedBytes += d.Size
 		r.UncompressedBytes += n
 		count += len(entries)
+		if o.MaxDiscardedPayloadBytes != nil {
+			// Cached metadata may be reused for repeated descriptors; clone nodes
+			// per occurrence so hardlinks, not repeated layers, share identity.
+			copyEntries := append([]layerEntry(nil), entries...)
+			metric := LayerPayload{Digest: d.Digest.String(), CompressedBytes: d.Size, UncompressedBytes: n}
+			for j, e := range copyEntries {
+				if e.n != nil && e.n.kind == tar.TypeReg {
+					clone := *e.n
+					clone.payloadLayer = i
+					copyEntries[j].n = &clone
+					metric.PayloadBytes += clone.size
+				}
+			}
+			entries = copyEntries
+			accounting.Layers = append(accounting.Layers, metric)
+			accounting.PayloadBytes += metric.PayloadBytes
+		}
 		if err := fs.layer(entries); err != nil {
 			return nil, fmt.Errorf("layer %s: %w", d.Digest, err)
 		}
+	}
+	if o.MaxDiscardedPayloadBytes != nil {
+		seen := map[*node]bool{}
+		for _, n := range fs.nodes {
+			if n.kind == tar.TypeReg && !seen[n] {
+				seen[n] = true
+				accounting.VisiblePayloadBytes += n.size
+				accounting.Layers[n.payloadLayer].VisiblePayloadBytes += n.size
+			}
+		}
+		accounting.DiscardedPayloadBytes = accounting.PayloadBytes - accounting.VisiblePayloadBytes
+		r.LayerAccounting = &accounting
 	}
 	return fs, nil
 }

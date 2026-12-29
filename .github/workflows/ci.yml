@@ -21,6 +21,12 @@ jobs:
       - run: go vet ./...
       - run: go test -race -shuffle=on -count=3 -cover ./...
       - run: go test ./internal/binwake -run '^$' -fuzz FuzzInspectHeader -fuzztime 10s -parallel 2
+      - run: go test ./internal/binwake -run '^$' -fuzz FuzzInspectDynamic -fuzztime 10s -parallel 2
+      - run: go test ./internal/binwake -run '^$' -fuzz FuzzLoaderCache -fuzztime 10s -parallel 2
+      - run: go test ./internal/binwake -run '^$' -fuzz FuzzInspectABI -fuzztime 10s -parallel 2
+      - run: go test ./internal/binwake -run '^$' -fuzz FuzzArchive -fuzztime 10s -parallel 2
+      - run: go test ./internal/binwake -run '^$' -fuzz FuzzDeployment -fuzztime 10s -parallel 2
+      - run: go test ./internal/binwake -run '^$' -fuzz FuzzOCIArchive -fuzztime 10s -parallel 2
       - name: Build and verify native release executable
         run: |
           bash scripts/build-release.sh v0.0.0-ci
@@ -30,6 +36,11 @@ jobs:
           tar -xzf "dist/binwake-v0.0.0-ci-linux-$arch.tar.gz" -C "$RUNNER_TEMP/release-smoke"
           "$RUNNER_TEMP/release-smoke/binwake" version
           bash scripts/smoke-release.sh "$RUNNER_TEMP/release-smoke/binwake"
+          bash scripts/smoke-contract.sh "$RUNNER_TEMP/release-smoke/binwake"
+          bash scripts/smoke-competitive.sh "$RUNNER_TEMP/release-smoke/binwake"
+          BINWAKE_NATIVE_ORACLE=1 bash scripts/verify-native-elf.sh "$RUNNER_TEMP/release-smoke/binwake"
+          bash scripts/verify-cpu-targets.sh "$RUNNER_TEMP/release-smoke/binwake"
+          python3 scripts/benchmark-contract.py --binwake "$RUNNER_TEMP/release-smoke/binwake" --repeat 2 --output "$RUNNER_TEMP/contract-benchmark.json"
   action-smoke:
     runs-on: ubuntu-latest
     steps:
@@ -45,11 +56,89 @@ jobs:
           for i in {1..100}; do [[ -s "$address" ]] && break; kill -0 "$pid"; sleep 0.05; done
           [[ -s "$address" ]]
           echo "image=$(cat "$address")" >> "$GITHUB_OUTPUT"
+      - name: Prepare offline OCI artifact and image assertion policy
+        env:
+          FIXTURE: ${{ steps.registry.outputs.image }}
+        run: |
+          python3 scripts/export-fixture-oci.py "$FIXTURE" "$RUNNER_TEMP/fixture.oci.tar"
+          printf '%s\n' '{"assertions":[{"kind":"path-mode","target":"/app","value":"0755"}],"max_discarded_payload_bytes":0}' > "$RUNNER_TEMP/assertions.json"
+      - name: Offline artifact assertions and inventory
+        id: offline
+        uses: ./
+        with:
+          oci-archive: ${{ runner.temp }}/fixture.oci.tar
+          max-archive-bytes: '1048576'
+          policy-file: ${{ runner.temp }}/assertions.json
+          cyclonedx: 'true'
+      - name: Verify offline Action outputs
+        env:
+          REPORT: ${{ steps.offline.outputs.report }}
+          INVENTORY: ${{ steps.offline.outputs.cyclonedx }}
+          EXIT_CODE: ${{ steps.offline.outputs.exit-code }}
+        run: |
+          python3 - "$REPORT" "$INVENTORY" "$EXIT_CODE" <<'PY'
+          import json,sys
+          r,c=[json.load(open(p)) for p in sys.argv[1:3]]
+          assert sys.argv[3]=="0" and r["status"]=="PASS" and r["image"].startswith("oci-archive:")
+          assert r["results"][0]["layer_accounting"]["discarded_payload_bytes"]==0
+          assert "image-assertions" in r["checks"] and "layer-payload-budget" in r["checks"]
+          assert c["compositions"][0]["aggregate"]=="incomplete" and any(x["type"]=="file" for x in c["components"])
+          PY
       - name: Compatible image
         id: pass
         uses: ./
         with:
           image: ${{ steps.registry.outputs.image }}:pass
+      - name: Dependency graph passes
+        id: dependencies-pass
+        uses: ./
+        with:
+          image: ${{ steps.registry.outputs.image }}:dependencies-pass
+          dependencies: 'true'
+      - name: Startup contract static pass and reports
+        id: contract
+        uses: ./
+        with:
+          image: ${{ steps.registry.outputs.image }}:pass
+          abi: 'true'
+          scope: '/'
+          permissions: 'true'
+          cache: 'true'
+          parallel: '2'
+      - name: Verify contract reports
+        env:
+          REPORT: ${{ steps.contract.outputs.report }}
+          JUNIT: ${{ steps.contract.outputs.junit }}
+          SARIF: ${{ steps.contract.outputs.sarif }}
+        run: |
+          python3 - "$REPORT" "$JUNIT" "$SARIF" <<'PY'
+          import json, sys, xml.etree.ElementTree as ET
+          r=json.load(open(sys.argv[1]))
+          assert r["status"]=="PASS" and "symbol-availability" in r["checks"] and "scope-architecture" in r["checks"]
+          assert ET.parse(sys.argv[2]).getroot().attrib["failures"]=="0"
+          assert json.load(open(sys.argv[3]))["version"]=="2.1.0"
+          PY
+      - name: Missing dependency must fail
+        id: dependencies-fail
+        continue-on-error: true
+        uses: ./
+        with:
+          image: ${{ steps.registry.outputs.image }}:dependencies-fail
+          dependencies: 'true'
+      - name: Shell delegation detects wrong architecture
+        id: shell-fail
+        continue-on-error: true
+        uses: ./
+        with:
+          image: ${{ steps.registry.outputs.image }}:shell-fail
+          shell-delegation: 'true'
+      - name: Required platform policy blocks incomplete matrix
+        id: required-fail
+        continue-on-error: true
+        uses: ./
+        with:
+          image: ${{ steps.registry.outputs.image }}:pass
+          require-platforms: linux/amd64,linux/arm64
       - name: Wrong architecture must fail
         id: fail
         continue-on-error: true
@@ -80,6 +169,15 @@ jobs:
           max-images: '32'
       - name: Assert actual action outcomes
         env:
+          SHELL_EXIT: ${{ steps.shell-fail.outputs.exit-code }}
+          SHELL_REPORT: ${{ steps.shell-fail.outputs.report }}
+          REQUIRED_EXIT: ${{ steps.required-fail.outputs.exit-code }}
+          REQUIRED_REPORT: ${{ steps.required-fail.outputs.report }}
+          DEP_PASS_EXIT: ${{ steps.dependencies-pass.outputs.exit-code }}
+          DEP_FAIL_EXIT: ${{ steps.dependencies-fail.outputs.exit-code }}
+          DEP_FAIL_OUTCOME: ${{ steps.dependencies-fail.outcome }}
+          DEP_PASS_REPORT: ${{ steps.dependencies-pass.outputs.report }}
+          DEP_FAIL_REPORT: ${{ steps.dependencies-fail.outputs.report }}
           PASS_EXIT: ${{ steps.pass.outputs.exit-code }}
           FAIL_EXIT: ${{ steps.fail.outputs.exit-code }}
           INCOMPLETE_EXIT: ${{ steps.incomplete.outputs.exit-code }}
@@ -94,6 +192,22 @@ jobs:
           CUSTOM_EXIT: ${{ steps.custom-budgets.outputs.exit-code }}
           CUSTOM_REPORT: ${{ steps.custom-budgets.outputs.report }}
         run: |
+          [[ "$SHELL_EXIT" == '1' && "$REQUIRED_EXIT" == '1' ]]
+          python3 - "$SHELL_REPORT" "$REQUIRED_REPORT" <<'PY'
+          import json,sys
+          shell,required=(json.load(open(p)) for p in sys.argv[1:])
+          assert shell["status"] == "FAIL" and required["status"] == "FAIL"
+          assert any(s["role"] == "shell delegation" for r in shell["results"] for s in r.get("chain",[]))
+          assert any(f["code"] == "REQUIRED_PLATFORM_MISSING" for r in required["results"] for f in r["findings"])
+          PY
+          [[ "$DEP_PASS_EXIT" == '0' && "$DEP_FAIL_EXIT" == '1' && "$DEP_FAIL_OUTCOME" == 'failure' ]]
+          python3 - "$DEP_PASS_REPORT" "$DEP_FAIL_REPORT" <<'PY'
+          import json,sys
+          good,bad=(json.load(open(p)) for p in sys.argv[1:])
+          assert good["status"] == "PASS" and bad["status"] == "FAIL"
+          assert any(s.get("needed") == "/lib/libfixture.so" for r in good["results"] for s in r.get("chain", []))
+          assert any(f["code"] == "LIBRARY_MISSING" for r in bad["results"] for f in r["findings"])
+          PY
           [[ "$PASS_EXIT" == '0' && "$FAIL_EXIT" == '1' && "$INCOMPLETE_EXIT" == '2' ]]
           [[ "$FAIL_OUTCOME" == 'failure' && "$INCOMPLETE_OUTCOME" == 'failure' ]]
           [[ "$BUDGET_EXIT" == '2' && "$BUDGET_OUTCOME" == 'failure' && "$CUSTOM_EXIT" == '0' ]]
@@ -110,9 +224,69 @@ jobs:
         if: always()
         run: |
           if [[ -n "${registry_pid:-}" ]]; then kill "$registry_pid" 2>/dev/null || true; fi
+  production-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Build versioned native scanner
+        run: CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags '-X main.version=v0.0.0-ci' -o "$RUNNER_TEMP/binwake" ./cmd/binwake
+      - name: Native Docker differential runtime check
+        run: bash scripts/smoke-runtime.sh "$RUNNER_TEMP/binwake"
+      - name: Install pinned kind if not available
+        run: |
+          if ! command -v kind >/dev/null; then go install sigs.k8s.io/kind@v0.29.0; echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"; fi
+          command -v kubectl
+          command -v helm
+      - name: Actual Kubernetes API admission and Helm installation
+        run: bash scripts/smoke-cluster.sh "$RUNNER_TEMP/binwake"
+  keyless-integration:
+    if: github.event_name == 'push' && github.repository == 'Jothirmai/binwake'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+        with:
+          cosign-release: v3.1.5
+      - run: CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags '-X main.version=v0.0.0-ci' -o "$RUNNER_TEMP/binwake" ./cmd/binwake
+      - run: bash scripts/smoke-keyless.sh "$RUNNER_TEMP/binwake"
+  cross-architecture-oracle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: riscv64
+            triplet: riscv64-linux-gnu
+          - arch: ppc64le
+            triplet: powerpc64le-linux-gnu
+          - arch: s390x
+            triplet: s390x-linux-gnu
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends qemu-user gcc-${{ matrix.triplet }}
+      - run: CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags '-X main.version=v0.0.0-ci' -o "$RUNNER_TEMP/binwake" ./cmd/binwake
+      - run: bash scripts/verify-extra-architectures.sh "$RUNNER_TEMP/binwake" "${{ matrix.arch }}"
   release:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [test, action-smoke]
+    needs: [test, action-smoke, production-integration, keyless-integration, cross-architecture-oracle]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -139,4 +313,6 @@ jobs:
           bash scripts/build-release.sh "$version"
           (cd dist && sha256sum -c checksums.txt)
           # Create the tag at the exact commit that passed both jobs.
-          gh release create "$version" dist/*.tar.gz dist/checksums.txt --target "$GITHUB_SHA" --generate-notes
+          notes=(--generate-notes)
+          if [[ -f "docs/releases/$version.md" ]]; then notes=(--notes-file "docs/releases/$version.md"); fi
+          gh release create "$version" dist/*.tar.gz dist/checksums.txt --target "$GITHUB_SHA" --title "Binwake $version" "${notes[@]}"

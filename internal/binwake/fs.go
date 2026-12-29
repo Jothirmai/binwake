@@ -9,22 +9,45 @@ import (
 )
 
 type node struct {
-	kind  byte
-	mode  int64
-	link  string
-	layer string
-	sha   string
-	exe   executable
+	size          int64
+	payloadLayer  int
+	secureExec    bool
+	uid, gid      int
+	acl           bool
+	abi           *abiInfo
+	archive       *archiveInfo
+	kind          byte
+	mode          int64
+	link          string
+	layer         string
+	sha           string
+	exe           executable
+	dyn           *dynamicInfo
+	cache         *loaderCache
+	muslPath      string
+	muslPathKnown bool
+	shell         *shellPlan
 }
 type layerEntry struct {
 	name             string
 	n                *node
 	whiteout, opaque bool
+	removalLayer     string
 }
 type filesystem struct {
-	nodes    map[string]*node
-	max      int
-	workLeft int64
+	nodes            map[string]*node
+	max              int
+	workLeft         int64
+	dependencies     bool
+	options          Options
+	recordAccess     bool
+	accessPaths      map[string]map[string]bool
+	accessCount      int
+	accessExceeded   bool
+	removed          map[string]string
+	removalsExceeded bool
+	shellDelegation  bool
+	shellEnvUnsafe   bool
 }
 
 func newFS(max int) *filesystem {
@@ -57,6 +80,10 @@ func (f *filesystem) resolve(p string, makeDirs bool) (string, *node, error) {
 	parts := strings.Split(p, "/")
 	done := []string{}
 	links := 0
+	var traversed []string
+	if f.recordAccess {
+		traversed = append(traversed, "/")
+	}
 	for len(parts) > 0 {
 		c := parts[0]
 		parts = parts[1:]
@@ -95,12 +122,37 @@ func (f *filesystem) resolve(p string, makeDirs bool) (string, *node, error) {
 			n = &node{kind: tar.TypeDir, mode: 0755}
 			f.nodes[x] = n
 		}
+		if f.recordAccess && n.kind == tar.TypeDir {
+			traversed = append(traversed, x)
+		}
 		done = append(done, c)
 		if len(parts) > 0 && n.kind != tar.TypeDir {
 			return x, nil, errNotDir
 		}
 	}
 	x := "/" + strings.Join(done, "/")
+	if f.recordAccess && len(traversed) > 0 {
+		if f.accessPaths == nil {
+			f.accessPaths = map[string]map[string]bool{}
+		}
+		if f.accessPaths[x] == nil && len(f.accessPaths) < 8192 {
+			f.accessPaths[x] = map[string]bool{}
+		}
+		if f.accessPaths[x] == nil {
+			f.accessExceeded = true
+		} else {
+			for _, dir := range traversed {
+				if !f.accessPaths[x][dir] {
+					if f.accessCount >= 50000 {
+						f.accessExceeded = true
+						break
+					}
+					f.accessPaths[x][dir] = true
+					f.accessCount++
+				}
+			}
+		}
+	}
 	return x, f.nodes[x], nil
 }
 
@@ -112,13 +164,14 @@ func (f *filesystem) spend(n int) error {
 	}
 	return nil
 }
-func (f *filesystem) remove(p string, childrenOnly bool) error {
+func (f *filesystem) remove(p string, childrenOnly bool, layer string) error {
 	n := f.nodes[p]
 	if n == nil {
 		return nil
 	}
 	if n.kind != tar.TypeDir {
 		if !childrenOnly {
+			f.recordRemoval(p, layer)
 			delete(f.nodes, p)
 		}
 		return nil
@@ -132,6 +185,7 @@ func (f *filesystem) remove(p string, childrenOnly bool) error {
 			continue
 		}
 		if (!childrenOnly && k == p) || strings.HasPrefix(k, prefix) {
+			f.recordRemoval(k, layer)
 			delete(f.nodes, k)
 		}
 	}
@@ -164,11 +218,11 @@ func (f *filesystem) layer(entries []layerEntry) error {
 			if err != nil {
 				return err
 			}
-			if err := f.remove(x, true); err != nil {
+			if err := f.remove(x, true, e.removalLayer); err != nil {
 				return err
 			}
 		} else {
-			if err := f.remove(target, false); err != nil {
+			if err := f.remove(target, false, e.removalLayer); err != nil {
 				return err
 			}
 		}
@@ -179,7 +233,11 @@ func (f *filesystem) layer(entries []layerEntry) error {
 	}
 	var delayed []pending
 	for _, e := range entries {
-		if e.whiteout || e.opaque || e.name == "/" {
+		if e.whiteout || e.opaque {
+			continue
+		}
+		if e.name == "/" {
+			f.nodes["/"] = e.n
 			continue
 		}
 		parent, n, err := f.resolve(path.Dir(e.name), true)
@@ -190,11 +248,12 @@ func (f *filesystem) layer(entries []layerEntry) error {
 			return fmt.Errorf("layer parent %s: %w", e.name, errNotDir)
 		}
 		p := path.Join(parent, path.Base(e.name))
+		delete(f.removed, p)
 		if len(f.nodes) >= f.max && f.nodes[p] == nil {
 			return errors.New("filesystem entry limit reached")
 		}
 		if old := f.nodes[p]; old != nil && old.kind == tar.TypeDir && e.n.kind != tar.TypeDir {
-			if err := f.remove(p, false); err != nil {
+			if err := f.remove(p, false, e.n.layer); err != nil {
 				return err
 			}
 		}
@@ -245,4 +304,30 @@ func (f *filesystem) layer(entries []layerEntry) error {
 		delayed = next
 	}
 	return nil
+}
+
+// Track exact deleted paths for diagnostics, bounded independently of scan
+// success. No deletion is inferred solely from an absent candidate-chain step.
+func (f *filesystem) recordRemoval(p, layer string) {
+	if layer == "" || f.removalsExceeded {
+		return
+	}
+	if f.removed == nil {
+		f.removed = map[string]string{}
+	}
+	if len(f.removed) < 8192 || f.removed[p] != "" {
+		f.removed[p] = layer
+	} else {
+		f.removed = nil
+		f.removalsExceeded = true
+	}
+}
+func (f *filesystem) withRemoval(fail *failure, requested, resolved string) *failure {
+	if fail != nil {
+		fail.finding.Target = requested
+		if layer := f.removed[resolved]; layer != "" && f.nodes[resolved] == nil {
+			fail.finding.EvidenceLayer = layer
+		}
+	}
+	return fail
 }

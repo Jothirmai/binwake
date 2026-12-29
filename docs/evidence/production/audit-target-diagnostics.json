@@ -1,0 +1,51 @@
+[
+  {
+    "probe": "rocky-fixed-arm64",
+    "version": "v4.0.0-dev.audit",
+    "status": "INCONCLUSIVE",
+    "findings": [
+      {
+        "code": "LIBRARY_SEARCH_UNSUPPORTED",
+        "message": "cache entry depends on CPU capability or kernel version: libc.so.6",
+        "path": "/usr/bin/bash"
+      }
+    ]
+  },
+  {
+    "probe": "rocky-fixed2-amd64",
+    "version": "v4.0.0-dev.audit",
+    "status": "INCONCLUSIVE",
+    "findings": [
+      {
+        "code": "CPU_TARGET_UNSPECIFIED",
+        "message": "ELF declares an elevated x86 ISA requirement; specify --amd64-level",
+        "path": "/usr/bin/bash",
+        "remediation": "Declare the actual target CPU profile and rebuild with a compatible compiler ISA baseline."
+      }
+    ]
+  },
+  {
+    "probe": "rockylinux-v3",
+    "version": "v4.0.0-dev.audit",
+    "status": "INCONCLUSIVE",
+    "findings": [
+      {
+        "code": "LIBRARY_SEARCH_UNSUPPORTED",
+        "message": "cache entry depends on CPU capability or kernel version: libc.so.6",
+        "path": "/usr/bin/bash"
+      }
+    ]
+  },
+  {
+    "probe": "amazonlinux-v3",
+    "version": "v4.0.0-dev.audit",
+    "status": "INCONCLUSIVE",
+    "findings": [
+      {
+        "code": "LIBRARY_SEARCH_UNSUPPORTED",
+        "message": "cache entry depends on CPU capability or kernel version: libc.so.6",
+        "path": "/usr/bin/bash"
+      }
+    ]
+  }
+]

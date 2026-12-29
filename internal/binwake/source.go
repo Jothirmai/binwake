@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -23,6 +25,8 @@ type scanner struct {
 	count     int
 	visited   int
 	exhausted bool
+	jobs      []imageTask
+	layoutDir string
 }
 
 // Scan accepts a normal registry image reference or an OCI layout directory.
@@ -32,31 +36,101 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 	if layoutDir != "" {
 		label = "oci-layout:" + layoutDir
 	}
-	r := Report{SchemaVersion: 1, Image: label, Results: []Result{}}
-	s := scanner{ctx: ctx, o: o, report: &r}
-	if err := o.Validate(); err != nil {
-		s.add(result("", "", Unknown, "OPTIONS", err.Error()))
+	r := Report{SchemaVersion: 1, Image: label, Results: []Result{}, CommandOverride: o.Command}
+	// Hash semantic check options; execution strategy/cache do not affect policy.
+	policy := o
+	policy.Cache = nil
+	policy.DiskCache = nil
+	policy.Parallel = 0
+	policy.Deployment = nil
+	policyBytes, _ := json.Marshal(policy)
+	r.PolicyHash = shaBytes(policyBytes)
+	s := scanner{ctx: ctx, o: o, report: &r, layoutDir: layoutDir}
+	if o.Dependencies || o.ShellDelegation || o.RequirePlatforms != "" || o.Scope != "" || o.Permissions || o.Deployment != nil || len(o.Assertions) > 0 || o.MaxDiscardedPayloadBytes != nil {
+		r.Checks = []string{"startup"}
+		if len(o.Assertions) > 0 {
+			r.Checks = append(r.Checks, "image-assertions")
+		}
+		if o.MaxDiscardedPayloadBytes != nil {
+			r.Checks = append(r.Checks, "layer-payload-budget")
+		}
+		if o.Dependencies {
+			r.Checks = append(r.Checks, "dependencies", "gnu-versions")
+		}
+		if o.ABI {
+			r.Checks = append(r.Checks, "symbol-availability", "declared-amd64-isa")
+		}
+		if o.StrictBinding {
+			r.Checks = append(r.Checks, "strict-symbol-types")
+		}
+		if o.ARM64Target != "" {
+			r.Checks = append(r.Checks, "declared-arm64-isa")
+		}
+		if o.DiscoverPlugins {
+			r.Checks = append(r.Checks, "discovered-native-plugins")
+		}
+		if o.Plugins != "" {
+			r.Checks = append(r.Checks, "declared-plugins")
+		}
+		if o.Scope != "" {
+			r.Checks = append(r.Checks, "scope-architecture")
+		}
+		if o.Permissions || o.Deployment != nil {
+			r.Checks = append(r.Checks, "launch-permissions")
+		}
+		if o.Deployment != nil {
+			r.Checks = append(r.Checks, "deployment-context", "pod-spec-contract")
+			r.ContractHash = o.Deployment.Hash
+			if o.Deployment.HasExecHooks() {
+				r.Checks = append(r.Checks, "deployment-exec-hooks")
+			}
+			if o.Deployment.context != nil {
+				r.Checks = append(r.Checks, "external-context")
+			}
+		}
+		if o.ShellDelegation {
+			r.Checks = append(r.Checks, "shell-delegation")
+		}
+		if o.RequirePlatforms != "" {
+			r.Checks = append(r.Checks, "required-platforms")
+		}
+	}
+	finish := func() Report {
+		s.completeJobs()
+		required, _ := o.required()
+		r.applyRequired(required)
 		r.finish()
+		if o.Deployment != nil && o.Deployment.context != nil && o.Deployment.context.sensitive {
+			redactContextResult(&r)
+		}
 		return r
 	}
+	if err := o.Validate(); err != nil {
+		s.add(result("", "", Unknown, "OPTIONS", err.Error()))
+		return finish()
+	}
 	if layoutDir != "" {
+		// Reject oversized or nonregular local index metadata before the
+		// OCI library reads it into memory.
+		st, statErr := os.Lstat(filepath.Join(layoutDir, "index.json"))
+		if statErr != nil || !st.Mode().IsRegular() || st.Size() > maxManifestSize {
+			s.error("", "", fmt.Errorf("local OCI index metadata is unavailable or exceeds size limit"))
+			return finish()
+		}
 		p, err := layout.FromPath(filepath.Clean(layoutDir))
 		if err != nil {
 			s.error("", "", err)
-			r.finish()
-			return r
+			return finish()
 		}
 		idx, err := p.ImageIndex()
 		if err != nil {
 			s.error("", "", err)
-			r.finish()
-			return r
+			return finish()
 		}
 		dg, err := idx.Digest()
 		if err != nil {
 			s.error("", "", err)
-			r.finish()
-			return r
+			return finish()
 		}
 		r.RootDigest = dg.String()
 		s.index(idx, dg, -1, 0)
@@ -64,25 +138,21 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 		parsed, err := name.ParseReference(ref)
 		if err != nil {
 			s.error("", "", err)
-			r.finish()
-			return r
+			return finish()
 		}
 		d, err := remote.Get(parsed, remote.WithContext(ctx), remote.WithAuthFromKeychain(authn.DefaultKeychain))
 		if err != nil {
 			s.error("", "", err)
-			r.finish()
-			return r
+			return finish()
 		}
 		if err = checkDigest(d.Digest, d.Manifest); err != nil {
 			s.error("", "", err)
-			r.finish()
-			return r
+			return finish()
 		}
 		r.RootDigest = d.Digest.String()
 		if requested, ok := parsed.(name.Digest); ok && requested.DigestStr() != r.RootDigest {
 			s.error("", r.RootDigest, fmt.Errorf("requested digest does not match received manifest"))
-			r.finish()
-			return r
+			return finish()
 		}
 		if d.MediaType.IsIndex() {
 			idx, e := d.ImageIndex()
@@ -96,14 +166,13 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 			if e != nil {
 				s.error("", r.RootDigest, e)
 			} else {
-				s.image(img, d.Digest, d.Size, nil)
+				s.dispatch(img, d.Digest, d.Size, nil)
 			}
 		} else {
 			s.add(result("", r.RootDigest, Unknown, "UNSUPPORTED_MANIFEST", "Unsupported manifest media type "+string(d.MediaType)))
 		}
 	}
-	r.finish()
-	return r
+	return finish()
 }
 func (s *scanner) add(r Result) { s.report.Results = append(s.report.Results, r) }
 func (s *scanner) error(platform, digest string, err error) {
@@ -204,6 +273,12 @@ func (s *scanner) index(idx v1.ImageIndex, digest v1.Hash, size int64, depth int
 			s.add(result(p, d.Digest.String(), Unknown, "EXTERNAL_DESCRIPTOR", "External descriptor URLs are not followed."))
 			continue
 		}
+		if s.layoutDir != "" && (d.MediaType.IsIndex() || d.MediaType.IsImage()) {
+			if err := s.checkLocalMetadata(d); err != nil {
+				s.error(p, d.Digest.String(), err)
+				continue
+			}
+		}
 		if d.MediaType.IsIndex() {
 			child, e := idx.ImageIndex(d.Digest)
 			if e != nil {
@@ -222,7 +297,7 @@ func (s *scanner) index(idx v1.ImageIndex, digest v1.Hash, size int64, depth int
 			if e != nil {
 				s.error(p, d.Digest.String(), e)
 			} else {
-				s.image(img, d.Digest, d.Size, d.Platform)
+				s.dispatch(img, d.Digest, d.Size, d.Platform)
 			}
 		} else {
 			s.add(result(p, d.Digest.String(), Unknown, "UNSUPPORTED_DESCRIPTOR", "Unsupported index child media type "+string(d.MediaType)))
@@ -261,6 +336,12 @@ func (s *scanner) image(img v1.Image, digest v1.Hash, size int64, expected *v1.P
 	if m.Config.Size < 0 || m.Config.Size > maxManifestSize {
 		s.error(p, d, fmt.Errorf("config size outside inspection limit"))
 		return
+	}
+	if s.layoutDir != "" {
+		if err := s.checkLocalMetadata(m.Config); err != nil {
+			s.error(p, d, err)
+			return
+		}
 	}
 	b, err := img.RawConfigFile()
 	if err != nil {
@@ -304,7 +385,7 @@ func (s *scanner) image(img v1.Image, digest v1.Hash, size int64, expected *v1.P
 			return
 		}
 	}
-	if s.o.Command == "" && len(cfg.Config.Entrypoint) == 0 && len(cfg.Config.Cmd) == 0 {
+	if s.o.Deployment == nil && s.o.Command == "" && len(cfg.Config.Entrypoint) == 0 && len(cfg.Config.Cmd) == 0 && len(s.o.Assertions) == 0 && s.o.MaxDiscardedPayloadBytes == nil {
 		s.add(result(p, d, Unknown, "NO_STARTUP", "Image has no default command; use --command."))
 		return
 	}
@@ -314,6 +395,106 @@ func (s *scanner) image(img v1.Image, digest v1.Hash, size int64, expected *v1.P
 		s.add(r)
 		return
 	}
+	assertionStatus, assertionFindings := f.assertImage(&cfg, s.o.Assertions)
+	if r.LayerAccounting != nil && r.LayerAccounting.DiscardedPayloadBytes > *s.o.MaxDiscardedPayloadBytes {
+		assertionStatus = Fail
+		assertionFindings = append(assertionFindings, Finding{Code: "LAYER_PAYLOAD_BUDGET_EXCEEDED", Message: "Discarded regular-file payload exceeds declared byte budget", Expected: fmt.Sprint(*s.o.MaxDiscardedPayloadBytes), Actual: fmt.Sprint(r.LayerAccounting.DiscardedPayloadBytes)})
+	}
+	if s.o.Deployment != nil {
+		if failure := s.o.Deployment.apply(&cfg, p, s.report.RootDigest); failure != nil {
+			r.Status = failure.status
+			r.Findings = append(r.Findings, failure.finding)
+			mergeChecks(&r, assertionStatus, assertionFindings)
+			s.add(r)
+			return
+		}
+		if fail := s.o.Deployment.overlay(f); fail != nil {
+			r.Status = fail.status
+			r.Findings = append(r.Findings, fail.finding)
+			mergeChecks(&r, assertionStatus, assertionFindings)
+			s.add(r)
+			return
+		}
+	}
+	f.recordAccess = s.o.Permissions || s.o.Deployment != nil
 	f.check(&cfg, strings.TrimPrefix(p, "linux/"), s.o.Command, &r)
+	if r.Status == Pass && s.o.Deployment != nil {
+		s.o.Deployment.checkHooks(f, &cfg, strings.TrimPrefix(p, "linux/"), &r)
+	}
+	if r.Status == Pass && (s.o.Plugins != "" || s.o.DiscoverPlugins) {
+		f.checkDeclaredPlugins(&cfg, strings.TrimPrefix(p, "linux/"), &r)
+	}
+	if r.Status == Pass && (s.o.Permissions || s.o.Deployment != nil) {
+		wd := cfg.Config.WorkingDir
+		if wd == "" {
+			wd = "/"
+		}
+		if failure := f.checkPermissions(&cfg, wd, &r); failure != nil {
+			r.Status = failure.status
+			r.Findings = append(r.Findings, failure.finding)
+		}
+	}
+	f.inspectScope(&cfg, strings.TrimPrefix(p, "linux/"), &r)
+	mergeChecks(&r, assertionStatus, assertionFindings)
 	s.add(r)
+}
+
+type imageTask struct {
+	image    v1.Image
+	digest   v1.Hash
+	size     int64
+	platform *v1.Platform
+	slot     int
+}
+
+func (s *scanner) dispatch(img v1.Image, d v1.Hash, size int64, p *v1.Platform) {
+	if s.o.Parallel <= 1 {
+		s.image(img, d, size, p)
+		return
+	}
+	slot := len(s.report.Results)
+	s.report.Results = append(s.report.Results, Result{})
+	s.jobs = append(s.jobs, imageTask{img, d, size, p, slot})
+}
+func (s *scanner) completeJobs() {
+	if len(s.jobs) == 0 {
+		return
+	}
+	tasks := make(chan imageTask, len(s.jobs))
+	for _, j := range s.jobs {
+		tasks <- j
+	}
+	close(tasks)
+	var wg sync.WaitGroup
+	for i := 0; i < min(s.o.Parallel, len(s.jobs)); i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := range tasks {
+				r := Report{RootDigest: s.report.RootDigest}
+				child := scanner{ctx: s.ctx, o: s.o, report: &r, layoutDir: s.layoutDir}
+				child.image(j.image, j.digest, j.size, j.platform)
+				if len(r.Results) != 1 {
+					s.report.Results[j.slot] = result(platformName(j.platform), j.digest.String(), Unknown, "INSPECTION_ERROR", "Unexpected parallel result count")
+				} else {
+					s.report.Results[j.slot] = r.Results[0]
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	s.jobs = nil
+}
+
+// checkLocalMetadata bounds the OCI library's eager metadata reads. Layout
+// blobs are still independently digest-verified by the scanner.
+func (s *scanner) checkLocalMetadata(d v1.Descriptor) error {
+	if !validDigest(d.Digest.String()) || d.Size < 0 || d.Size > maxManifestSize {
+		return fmt.Errorf("invalid local OCI metadata descriptor")
+	}
+	st, err := os.Lstat(filepath.Join(s.layoutDir, "blobs", "sha256", d.Digest.Hex))
+	if err != nil || !st.Mode().IsRegular() || st.Size() != d.Size {
+		return fmt.Errorf("local OCI metadata blob missing or size mismatched")
+	}
+	return nil
 }

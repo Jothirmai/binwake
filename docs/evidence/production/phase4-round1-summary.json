@@ -1,0 +1,38 @@
+{
+  "source_commit": "befde8a7e0d028f2f5edf9737c6d9caafa45c266",
+  "workflow_run": "https://github.com/Jothirmai/binwake/actions/runs/52413804937",
+  "scanner_version": "v4-corpus.befde8a7e0d0",
+  "platform": "linux/amd64",
+  "method": "read-only static scan of 550 unique immutable references; all pinned roots resolve; no runtime oracle for these public images",
+  "attempted": 550,
+  "unique_refs": 550,
+  "root_digests_resolved": 550,
+  "outcomes": {
+    "PASS": 454,
+    "FAIL": 8,
+    "INCONCLUSIVE": 88
+  },
+  "non_pass_codes": {
+    "CPU_TARGET_UNSPECIFIED": 50,
+    "LIBRARY_SEARCH_UNSUPPORTED": 28,
+    "NO_STARTUP": 4,
+    "REQUIRED_PLATFORM_MISSING": 8,
+    "PATH_UNSPECIFIED": 4,
+    "INSPECTION_INCOMPLETE": 2
+  },
+  "runtime_controls": {
+    "workflow_run": "https://github.com/Jothirmai/binwake/actions/runs/52413804051",
+    "native_runners": [
+      "amd64",
+      "arm64"
+    ],
+    "cross_emulation": {
+      "riscv64": 4,
+      "ppc64le": 4,
+      "s390x": 4
+    },
+    "keyless_oidc": "accepted exact contract; denied wrong identity and altered contract",
+    "docker_and_kind": "passed"
+  },
+  "limitations": "PASS is scoped static compatibility, not public-image runtime accuracy. The first round preceded subsequent hardening; later source has separate CI and corpus runs."
+}

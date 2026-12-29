@@ -1,0 +1,46 @@
+fuzz: elapsed: 0s, gathering baseline coverage: 0/57 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 57/57 completed, now fuzzing with 2 workers
+fuzz: elapsed: 3s, execs: 21941 (7302/sec), new interesting: 0 (total: 57)
+fuzz: elapsed: 6s, execs: 31875 (3317/sec), new interesting: 0 (total: 57)
+fuzz: elapsed: 9s, execs: 36153 (1426/sec), new interesting: 1 (total: 58)
+fuzz: elapsed: 9s, execs: 36153 (0/sec), new interesting: 1 (total: 58)
+PASS
+ok  	binwake/internal/binwake	9.163s
+fuzz: elapsed: 0s, gathering baseline coverage: 0/6 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 6/6 completed, now fuzzing with 2 workers
+fuzz: elapsed: 3s, execs: 435 (145/sec), new interesting: 0 (total: 6)
+fuzz: elapsed: 6s, execs: 435 (0/sec), new interesting: 0 (total: 6)
+fuzz: elapsed: 9s, execs: 435 (0/sec), new interesting: 0 (total: 6)
+fuzz: elapsed: 9s, execs: 435 (0/sec), new interesting: 0 (total: 6)
+PASS
+ok  	binwake/internal/binwake	9.086s
+fuzz: elapsed: 0s, gathering baseline coverage: 0/26 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 26/26 completed, now fuzzing with 2 workers
+fuzz: elapsed: 3s, execs: 12551 (4179/sec), new interesting: 0 (total: 26)
+fuzz: elapsed: 6s, execs: 27832 (5098/sec), new interesting: 0 (total: 26)
+fuzz: elapsed: 8s, execs: 50620 (10769/sec), new interesting: 1 (total: 27)
+PASS
+ok  	binwake/internal/binwake	8.134s
+fuzz: elapsed: 0s, gathering baseline coverage: 0/20 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 20/20 completed, now fuzzing with 2 workers
+fuzz: elapsed: 3s, execs: 12532 (4176/sec), new interesting: 2 (total: 22)
+fuzz: elapsed: 6s, execs: 12532 (0/sec), new interesting: 2 (total: 22)
+fuzz: elapsed: 9s, execs: 12532 (0/sec), new interesting: 2 (total: 22)
+fuzz: elapsed: 9s, execs: 12532 (0/sec), new interesting: 2 (total: 22)
+PASS
+ok  	binwake/internal/binwake	9.034s
+fuzz: elapsed: 0s, gathering baseline coverage: 0/13 completed
+fuzz: elapsed: 0s, gathering baseline coverage: 13/13 completed, now fuzzing with 2 workers
+fuzz: elapsed: 3s, execs: 22561 (7518/sec), new interesting: 0 (total: 13)
+fuzz: elapsed: 6s, execs: 72691 (16714/sec), new interesting: 0 (total: 13)
+fuzz: elapsed: 9s, execs: 93384 (6889/sec), new interesting: 0 (total: 13)
+fuzz: elapsed: 9s, execs: 93384 (0/sec), new interesting: 0 (total: 13)
+PASS
+ok  	binwake/internal/binwake	9.036s
+fuzz: elapsed: 0s, gathering baseline coverage: 0/149 completed
+fuzz: elapsed: 1s, gathering baseline coverage: 149/149 completed, now fuzzing with 2 workers
+fuzz: elapsed: 3s, execs: 5499 (1833/sec), new interesting: 14 (total: 163)
+fuzz: elapsed: 6s, execs: 25317 (6605/sec), new interesting: 55 (total: 204)
+fuzz: elapsed: 8s, execs: 44433 (9238/sec), new interesting: 90 (total: 239)
+PASS
+ok  	binwake/internal/binwake	8.143s
