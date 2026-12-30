@@ -20,7 +20,7 @@ jobs:
         run: |
           CGO_ENABLED=0 go build -trimpath -buildvcs=false -o binwake ./cmd/binwake
           ./binwake version
-      - name: Retest default and configured executable paths
+      - name: Inspect latest Tengine release on both platforms
         shell: bash
         run: |
           mkdir -p reports
@@ -29,7 +29,7 @@ jobs:
             shift 3
             report="reports/$label.json"
             start=$(date +%s%N)
-            ./binwake check --platform "$platform" --format json --timeout 2m --dependencies "$@" "$image" > "$report" 2> "reports/$label.stderr" || rc=$?
+            ./binwake check --platform "$platform" --format json --timeout 2m --dependencies --abi "$@" "$image" > "$report" 2> "reports/$label.stderr" || rc=$?
             elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
             printf '%s | %s | %s | exit=%s | elapsed_ms=%s\n' "$label" "$image" "$platform" "$rc" "$elapsed" | tee -a reports/timings.txt
             if jq -e . "$report" >/dev/null 2>&1; then
@@ -39,25 +39,14 @@ jobs:
             fi
             cat "reports/$label.stderr"
           }
-          scan tengine-default ghcr.io/alibaba/tengine@sha256:a6b14fad74c4ba29b8cbb920533ac4aaa38c968f92b6c3bf597fcf5c3470951f linux/arm64 --abi --require-platforms linux/arm64
-          scan tengine-alpine ghcr.io/alibaba/tengine:3.2.0-rc2-alpine linux/arm64 --abi --require-platforms linux/arm64
-          scan tengine-perl ghcr.io/alibaba/tengine:3.2.0-rc2-perl linux/arm64 --abi --require-platforms linux/arm64
-          scan tengine-alpine-perl ghcr.io/alibaba/tengine:3.2.0-rc2-alpine-perl linux/arm64 --abi --require-platforms linux/arm64
-          scan immich-deps-arm64 ghcr.io/immich-app/immich-cli@sha256:34adda4b5f9b3ca7ea5ff9db0cd34d851debe941749fa3496f540c3f5f4ff90d linux/arm64 --require-platforms linux/arm64
-          scan immich-deps-amd64 ghcr.io/immich-app/immich-cli@sha256:34adda4b5f9b3ca7ea5ff9db0cd34d851debe941749fa3496f540c3f5f4ff90d linux/amd64 --require-platforms linux/amd64
-          wrapped() {
-            local label="$1" image="$2" expected="$3" config path
-            config=$(timeout 45s docker buildx imagetools inspect "$image" --format '{{json .Image}}' 2> "reports/$label.config.stderr") || { cat "reports/$label.config.stderr"; return 0; }
-            jq '(.config // .Config // {}) | {Entrypoint,Cmd,WorkingDir}' <<< "$config" | tee "reports/$label.config.json"
-            path=$(jq -r --arg expected "$expected" '(.config // .Config // {})|[.Entrypoint[]?,.Cmd[]?]|map(select(type=="string"))|map(select(split("/")[-1]==$expected))[0] // empty' <<< "$config")
-            if [[ -n "$path" ]]; then
-              scan "$label" "$image" linux/arm64 --abi --command "$path"
-            else
-              echo "No matching application command in image config: $label"
-            fi
-          }
-          wrapped kustomize-app ghcr.io/fluxcd/kustomize-controller@sha256:1564f5be85af22fbf3e773d2659d6666bfb94d212845a35cf6e92380e8cce328 kustomize-controller
-          wrapped tf-runner-app ghcr.io/flux-iac/tf-runner@sha256:8b0d89a2ec2cfd612bef046f2b97795015e87835a2fe58ee651048371f13722a tf-runner
+          scan tengine-amd64 ghcr.io/alibaba/tengine:3.2.1 linux/amd64 --require-platforms linux/amd64
+          scan tengine-arm64 ghcr.io/alibaba/tengine:3.2.1 linux/arm64 --require-platforms linux/arm64
+          scan tengine-alpine-amd64 ghcr.io/alibaba/tengine:3.2.1-alpine linux/amd64 --require-platforms linux/amd64
+          scan tengine-alpine-arm64 ghcr.io/alibaba/tengine:3.2.1-alpine linux/arm64 --require-platforms linux/arm64
+          scan tengine-perl-amd64 ghcr.io/alibaba/tengine:3.2.1-perl linux/amd64 --require-platforms linux/amd64
+          scan tengine-perl-arm64 ghcr.io/alibaba/tengine:3.2.1-perl linux/arm64 --require-platforms linux/arm64
+          scan tengine-alpine-perl-amd64 ghcr.io/alibaba/tengine:3.2.1-alpine-perl linux/amd64 --require-platforms linux/amd64
+          scan tengine-alpine-perl-arm64 ghcr.io/alibaba/tengine:3.2.1-alpine-perl linux/arm64 --require-platforms linux/arm64
           cat reports/timings.txt
       - name: Inspect failed image digests without running them
         shell: bash
@@ -98,6 +87,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: verified-followup-evidence
+          name: tengine-stable-image-evidence
           path: reports/
           retention-days: 30
