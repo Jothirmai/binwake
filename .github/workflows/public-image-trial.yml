@@ -1,0 +1,54 @@
+name: Public image startup evidence
+on:
+  push:
+    branches: [evidence/public-image-trial-20261230]
+    paths: ['.github/workflows/public-image-trial.yml']
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Build checked-in Binwake
+        run: |
+          CGO_ENABLED=0 go build -trimpath -buildvcs=false -o binwake ./cmd/binwake
+          ./binwake version
+      - name: Scan public image startup chains (read-only)
+        shell: bash
+        run: |
+          mkdir -p reports
+          scan() {
+            local label="$1" image="$2" rc=0 start elapsed
+            shift 2
+            start=$(date +%s%N)
+            ./binwake check --platform linux/arm64 --require-platforms linux/arm64 --format json --timeout 3m "$@" "$image" > "reports/$label.json" 2> "reports/$label.stderr" || rc=$?
+            elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
+            printf '%s | %s | exit=%s | elapsed_ms=%s\n' "$label" "$image" "$rc" "$elapsed" | tee -a reports/timings.txt
+            cat "reports/$label.json"
+            cat "reports/$label.stderr"
+            jq -e . "reports/$label.json" > /dev/null || echo "No valid JSON report for $label"
+          }
+          scan alpine-20260127 docker.io/library/alpine:20260127 --command /bin/sh
+          scan alpine-3240 docker.io/library/alpine:3.24.0 --command /bin/sh
+          scan alpine-3241 docker.io/library/alpine:3.24.1 --command /bin/sh
+          scan alpine-321 docker.io/library/alpine:3.21 --command /bin/sh
+          scan everest-1152 ghcr.io/openeverest/openeverest:1.15.2
+          scan everest-1162 ghcr.io/openeverest/openeverest:1.16.2
+          scan everest-1180 ghcr.io/openeverest/openeverest:1.18.0
+          scan old-helmtools docker.io/percona/everest-helmtools@sha256:904458d04a18286eea69505951cc5d179a52120fe57938e9f583d7d54a423b22 --command /bin/sh
+          scan new-helmtools ghcr.io/openeverest/openeverest-helmtools:0.0.1 --command /bin/sh
+          cat reports/timings.txt
+      - name: Publish raw reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-image-evidence
+          path: reports/
+          retention-days: 30
