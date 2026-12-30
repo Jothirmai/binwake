@@ -20,75 +20,90 @@ jobs:
         run: |
           CGO_ENABLED=0 go build -trimpath -buildvcs=false -o binwake ./cmd/binwake
           ./binwake version
-      - name: Scan latest documented ARM64 release images
+      - name: Scan new release images with dependency and ABI checks
         shell: bash
         run: |
           mkdir -p reports
           scan() {
-            local label="$1" image="$2" rc=0 start elapsed report
+            local label="$1" image="$2" platform="$3" rc=0 start elapsed report
+            shift 3
             report="reports/$label.json"
             start=$(date +%s%N)
-            ./binwake check --platform linux/arm64 --require-platforms linux/arm64 --format json --timeout 2m "$image" > "$report" 2> "reports/$label.stderr" || rc=$?
+            ./binwake check --platform "$platform" --format json --timeout 2m --dependencies --abi "$@" "$image" > "$report" 2> "reports/$label.stderr" || rc=$?
             elapsed=$(( ($(date +%s%N) - start) / 1000000 ))
-            printf '%s | %s | exit=%s | elapsed_ms=%s\n' "$label" "$image" "$rc" "$elapsed" | tee -a reports/timings.txt
+            printf '%s | %s | %s | exit=%s | elapsed_ms=%s\n' "$label" "$image" "$platform" "$rc" "$elapsed" | tee -a reports/timings.txt
             if jq -e . "$report" >/dev/null 2>&1; then
               jq -c '{image,root_digest,status,results:[.results[]|select(.status!="SKIPPED")|{platform,digest,status,startup,findings,chain,compressed_bytes,uncompressed_bytes}]}' "$report"
             else
-              echo "No valid JSON report for $label"
+              echo "No valid JSON for $label"
             fi
             cat "reports/$label.stderr"
           }
-          scan openartifact ghcr.io/openartifact/openartifact:0.33.0
-          scan cpm ghcr.io/tomaszmek/cpm:3.8.2
-          scan nginx-ingress ghcr.io/nginx/kubernetes-ingress:5.8.2-20261220
-          scan flux-source ghcr.io/fluxcd/source-controller:v1.10.3
-          scan flux-kustomize ghcr.io/fluxcd/kustomize-controller:v1.10.3
-          scan flux-helm ghcr.io/fluxcd/helm-controller:v1.7.3
-          scan tofu-controller ghcr.io/flux-iac/tofu-controller:v0.17.0
-          scan tf-runner ghcr.io/flux-iac/tf-runner:v0.17.0
-          scan gno-cli ghcr.io/gnolang/gno/gno:v1.10.0
-          scan gnodev ghcr.io/gnolang/gno/gnodev:v1.10.0
-          scan immich-cli ghcr.io/immich-app/immich-cli:3.4.3
-          scan bookstack ghcr.io/linuxserver/bookstack:v26.12.1-ls307
+          scan opencode ghcr.io/anomalyco/opencode:2.7.0 linux/arm64 --require-platforms linux/arm64
+          scan trivy ghcr.io/aquasecurity/trivy:0.77.0 linux/arm64 --require-platforms linux/arm64
+          scan argocd quay.io/argoproj/argocd:v3.6.7 linux/arm64 --require-platforms linux/arm64
+          scan immich-cli ghcr.io/immich-app/immich-cli:4.0.0 linux/arm64 --require-platforms linux/arm64
+          scan tengine ghcr.io/alibaba/tengine:3.2.0-rc2 linux/arm64 --require-platforms linux/arm64 --command /usr/sbin/nginx
+          scan docker-riscv64 docker.io/library/docker:dind linux/riscv64 --command /usr/local/bin/dockerd
+          scan docker-s390x docker.io/library/docker:dind linux/s390x --command /usr/local/bin/dockerd
+          scan docker-ppc64le docker.io/library/docker:dind linux/ppc64le --command /usr/local/bin/dockerd
+          scan immich-cli-amd64 ghcr.io/immich-app/immich-cli:4.0.0 linux/amd64 --require-platforms linux/amd64
+          scan nginx-amd64 ghcr.io/nginx/kubernetes-ingress:5.8.2-20261220 linux/amd64 --require-platforms linux/amd64
+          scan bookstack-deep ghcr.io/linuxserver/bookstack:v26.12.1-ls307 linux/arm64 --require-platforms linux/arm64 --shell-analysis
+          wrapped() {
+            local label="$1" image="$2" expected="$3" path config
+            if ! timeout 90s docker pull --platform linux/arm64 "$image"; then return 0; fi
+            config=$(docker image inspect --format '{{json .Config}}' "$image")
+            jq '{Entrypoint,Cmd,WorkingDir}' <<< "$config" | tee "reports/$label.config.json"
+            path=$(jq -r --arg expected "$expected" '[.Entrypoint[]?,.Cmd[]?]|map(select(type=="string"))|map(select(split("/")[-1]==$expected))[0] // empty' <<< "$config")
+            if [[ -n "$path" ]]; then
+              scan "$label" "$image" linux/arm64 --require-platforms linux/arm64 --command "$path"
+            else
+              echo "No confirmed application command for $label"
+            fi
+          }
+          wrapped kustomize-app ghcr.io/fluxcd/kustomize-controller@sha256:1602681c9415de22d3dd9164b9e12713716e82856e1010c383b5f6dd3d5ccf4d kustomize-controller
+          wrapped tf-runner-app ghcr.io/flux-iac/tf-runner@sha256:f355a568c4f803ee4276122f8b661382d058d7dc5cded285fd4616f824295516 tf-runner
           cat reports/timings.txt
-      - name: Independently verify architecture mismatch or missing platform
+      - name: Inspect failed image digests without running them
         shell: bash
         run: |
           for f in reports/*.json; do
-            jq -e . "$f" >/dev/null 2>&1 || continue
+            jq -e '.image and .status=="FAIL"' "$f" >/dev/null 2>&1 || continue
             label=$(basename "$f" .json)
             image=$(jq -r .image "$f")
             digest=$(jq -r .root_digest "$f")
             [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]] || continue
-            ref="${image%:*}@$digest"
-            codes=$(jq -r '.results[]|select(.status=="FAIL")|.findings[]?.code' "$f")
-            if grep -Eq '^(ARCH_MISMATCH|REQUIRED_PLATFORM_MISSING)$' <<< "$codes"; then
-              (
-                echo "Independent verification: $label $ref"
-                timeout 45s docker buildx imagetools inspect "$ref" || true
-                if grep -qx ARCH_MISMATCH <<< "$codes"; then
-                  path=$(jq -r '[.results[]|select(.status=="FAIL")|.findings[]?|select(.code=="ARCH_MISMATCH")|.path][0] // empty' "$f")
-                  if [[ "$path" == /* && "$path" != *..* && "$path" != *$'\n'* ]]; then
-                    if timeout 120s docker pull --platform linux/arm64 "$ref"; then
-                      cid=$(docker create --platform linux/arm64 --entrypoint /bin/true "$ref")
-                      tmp=$(mktemp -d)
-                      if docker cp -L "$cid:$path" "$tmp/target"; then
-                        file "$tmp/target"
-                        readelf -h "$tmp/target" || true
-                        sha256sum "$tmp/target"
-                      fi
-                      docker rm -v "$cid" >/dev/null
-                      rm -rf "$tmp"
-                    fi
+            repo=$(printf '%s' "$image" | sed -E 's/@sha256:[a-f0-9]+$//;s/:[^/:]+$//')
+            ref="$repo@$digest"
+            platform=$(jq -r '[.results[]|select(.status=="FAIL")|.platform][0] // empty' "$f")
+            (
+              echo "Independent verification: $label $ref $platform"
+              timeout 45s docker buildx imagetools inspect "$ref" || true
+              if [[ "$platform" == linux/* ]] && timeout 120s docker pull --platform "$platform" "$ref"; then
+                docker image inspect --format '{{json .Config}}' "$ref" | jq '{Entrypoint,Cmd,WorkingDir}'
+                cid=$(docker create --platform "$platform" --entrypoint /bin/true "$ref")
+                tmp=$(mktemp -d)
+                while IFS= read -r path; do
+                  [[ "$path" == /* && "$path" != *..* && "$path" != *$'\n'* ]] || continue
+                  echo "Inspecting $path"
+                  if docker cp -L "$cid:$path" "$tmp/target"; then
+                    file "$tmp/target"
+                    readelf -h -l -d -V "$tmp/target" > "$tmp/readelf.txt" 2>&1 || true
+                    head -n 100 "$tmp/readelf.txt"
+                    sha256sum "$tmp/target"
+                    rm -f "$tmp/target"
                   fi
-                fi
-              ) 2>&1 | tee "reports/$label.independent.txt" || true
-            fi
+                done < <(jq -r '[.results[]|select(.status=="FAIL")|.findings[]?|.path // empty]|unique|.[]' "$f")
+                docker rm -v "$cid" >/dev/null
+                rm -rf "$tmp"
+              fi
+            ) 2>&1 | tee "reports/$label.independent.txt" || true
           done
       - name: Publish raw reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: latest-image-evidence
+          name: deep-image-evidence
           path: reports/
           retention-days: 30
