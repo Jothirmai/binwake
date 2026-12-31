@@ -60,3 +60,22 @@ is justified for this test, not a default for production deployment.
 
 No GPU workload in the NVIDIA images was executed in GitHub Actions.
 No external engineering team adoption has been verified.
+
+[Kernel-aware rerun](https://github.com/Jothirmai/binwake/actions/runs/52945142793)
+(on commit `0d440ed3ac2e121ea8da666a935a8793a2595256`):
+both native image jobs passed, with the oracle's observed Linux 7.0.0
+kernel explicitly supplied. All 4/4 scoped CPU commands matched native exit 0.
+
+| Image | Immutable digest | Native and scanner controls |
+|---|---|---|
+| CUDA 12.4.1 base / Ubuntu 22.04 | sha256:0f6bfcbf267e65123bcc2287e2153dedfc0f24772fb5ce84afe16ac4b2fada95 | 2/2 matched |
+| CUDA 12.8.1 base / Ubuntu 24.04 | sha256:133c78a0575303be34164d0b90137a042172bdf60696af01a3c424ab402d86e2 | 2/2 matched |
+
+These are limited command-level checks with no GPU allocated on CI.
+The first run's two inconclusive results remain recorded above.
+The controlled native fixture matrix excludes these four positive-only
+image commands and includes neither mock GPU policy cases nor the real
+GPU smoke test, because the scopes and oracles differ.
+
+[Full regression CI](https://github.com/Jothirmai/binwake/actions/runs/52944512397)
+passed all applicable jobs (release was intentionally skipped).

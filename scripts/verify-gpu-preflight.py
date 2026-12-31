@@ -173,6 +173,9 @@ int main(int argc,char **argv) {
         writable=json.loads(json.dumps(base_spec))
         writable["containerEdits"]["mounts"][0]["options"]=["rw","bind"]
         capture("writable",writable,"nvidia.com/gpu=0",2,0)
+        noexec=json.loads(json.dumps(base_spec))
+        noexec["containerEdits"]["mounts"][0]["options"]=["ro","bind","noexec"]
+        capture("noexec",noexec,"nvidia.com/gpu=0",2,0)
         if len(sys.argv) > 2:
             pathlib.Path(sys.argv[2]).write_text(json.dumps({"mock_cuda_only": True, "cases": rows}, indent=2)+"\n")
         print("GPU projection controls passed; no GPU or CUDA runtime was exercised")

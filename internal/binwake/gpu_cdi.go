@@ -93,7 +93,7 @@ func CaptureNVIDIACDI(specFile, bundle, node, platform, root, image, driver, sel
    if !cdiPath(m.HostPath) || !cdiPath(m.ContainerPath) || !gpuLibraryName.MatchString(path.Base(m.HostPath)) || !gpuLibraryName.MatchString(path.Base(m.ContainerPath)) || seen[m.ContainerPath] {warn("noncanonical, non-driver or duplicate mount omitted"); continue}
    seen[m.ContainerPath]=true
    ro,bind,unsupported:=false,false,false
-   for _,o:=range m.Options { switch o {case "ro":ro=true;case "bind","rbind":bind=true;case "nosuid","nodev","noexec","private","rprivate":default:unsupported=true} }
+   for _,o:=range m.Options { switch o {case "ro":ro=true;case "bind","rbind":bind=true;case "nosuid","nodev","private","rprivate":default:unsupported=true} }
    if !ro || !bind || unsupported || (m.Type!="" && m.Type!="bind") || len(g.Mounts)>=32 {warn("unsupported or writable CDI mount omitted"); continue}
    // No symlink chasing; generated CDI hook-created aliases remain unknown.
    b,err:=boundedGPUFile(m.HostPath,min(int64(maxGPULibrary),int64(maxGPUBytes)-total))
