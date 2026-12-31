@@ -79,3 +79,40 @@ GPU smoke test, because the scopes and oracles differ.
 
 [Full regression CI](https://github.com/Jothirmai/binwake/actions/runs/52944512397)
 passed all applicable jobs (release was intentionally skipped).
+
+## Genuine NVIDIA Container Toolkit CDI inventory (2026-12-31)
+
+A second free Colab Tesla T4 session ran the official NVIDIA Container Toolkit
+CLI **1.20.3**, commit `1f7f78de3121d9ac306e3edb700245b2b4fd717b`,
+extracted from the official NVIDIA package index. Package SHA-256:
+`4c71bb7336a2730a039ee87ed70e518fa004474b73fceaa8be95d04c9920b79c`.
+The initial generator attempt was inconclusive because the managed environment
+uses nonstandard driver-library paths. Loading the actual CUDA/NVML DSOs and
+inspecting the process maps showed `/usr/lib64-nvidia`. Passing that observed
+directory with the documented `--library-search-path` flag produced a genuine
+CDI document (generator exit 0). No driver aliases were manufactured.
+
+- Tesla T4 driver 580.82.07; CDI schema 0.5.0, kind `nvidia.com/gpu`.
+- 48 common mount declarations, 2 common environment entries, 3 common device
+  nodes and 6 common createContainer hooks; 3 declared device names, including
+  aliases for the same physical device. Selected `nvidia.com/gpu=0`.
+- CDI byte SHA-256:
+  `ae81d6f475a30574d837944a435ab4ecfe5b86a55313666e4b4045ddf1ca994b`.
+- Real versioned driver path `/usr/lib64-nvidia/libcuda.so.580.82.07`;
+  declared hook `create-symlinks` maps it to `libcuda.so.1`. Other hooks
+  include `enable-cuda-compat`, `update-ldcache`, and device/profile operations.
+- Built exact Binwake commit `9d6a30860f0962f68d4f40d815a5c4c9800b16a6`
+  using the checksum-verified Go 1.27.5 distribution. Build exit 0.
+- `gpu-cdi-capture` successfully captured 26 actual driver library mounts,
+  totaling 247,000,920 bytes. The actual CDI byte hash and all 26 captured
+  library byte hashes matched independently computed SHA-256 values.
+- The capture correctly returned **INCONCLUSIVE (exit 2)**: the versioned
+  runtime alias has not been applied; unmodeled hooks, devices, environment,
+  omitted/oversized mounts and loader cache prevent a complete projection.
+- Colab does not provide Docker, Podman, nerdctl or runc; both exposed cgroup
+  filesystem mounts are read-only. No attempt was made to disable safeguards or
+  simulate the missing OCI execution. This is genuine Toolkit inventory
+  integration evidence, NOT end-to-end GPU container validation.
+
+The notebook remains private and the free runtime was released. No proprietary
+driver binaries, GPU UUIDs or raw node identifiers were published.

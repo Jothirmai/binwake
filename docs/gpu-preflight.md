@@ -177,3 +177,11 @@ An unmodeled host symbol is INCONCLUSIVE.
 The official NVIDIA image workflow compares two CPU commands against static
 inspection of immutable NVIDIA CUDA image digests. It does not certify CUDA
 execution. Native CUDA smoke tests still require actual GPU hardware.
+
+A real Toolkit 1.20.3 generated CDI document has now been captured on
+Tesla T4 hardware; see [validation evidence](gpu-validation-evidence.md).
+The capture report distinguishes the raw number of mount/hook declarations,
+bytes actually captured, and a narrowly recognized same-directory versioned
+CUDA provider alias declared by a NVIDIA create-symlinks hook.
+The alias is explicitly **declared**, not applied. Even when its target
+bytes are captured, the presence of hooks leaves the contract incomplete.

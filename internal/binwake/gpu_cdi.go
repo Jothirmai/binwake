@@ -8,6 +8,7 @@ import (
  "os"
  "path"
  "path/filepath"
+ "sort"
  "strings"
  "time"
 
@@ -42,6 +43,13 @@ type cdiSpec struct {
  ContainerEdits cdiEdits `yaml:"containerEdits"`
  Annotations map[string]string `yaml:"annotations"`
 }
+// CDICUDAAlias identifies a declared NVIDIA create-symlinks hook
+// pointing at a captured CUDA provider. It is not an observed or applied link.
+type CDICUDAAlias struct {
+ Destination string `json:"destination"`
+ DeclaredSource string `json:"declared_source"`
+ SourceSHA256 string `json:"source_sha256"`
+}
 type CDICaptureReport struct {
  Status Status `json:"status"`
  Scope string `json:"scope"`
@@ -49,6 +57,11 @@ type CDICaptureReport struct {
  Digest string `json:"cdi_digest"`
  Devices []string `json:"devices"`
  Mounts int `json:"captured_mounts"`
+ CapturedBytes int64 `json:"captured_bytes"`
+ SpecVersion string `json:"cdi_version,omitempty"`
+ DeclaredMounts int `json:"declared_mounts"`
+ DeclaredHooks int `json:"declared_hooks"`
+ DeclaredCUDAAliases []CDICUDAAlias `json:"declared_cuda_aliases,omitempty"`
  Findings []string `json:"findings"`
 }
 func cdiPath(p string) bool {
@@ -67,6 +80,7 @@ func CaptureNVIDIACDI(specFile, bundle, node, platform, root, image, driver, sel
  dec:=yaml.NewDecoder(bytes.NewReader(data)); dec.KnownFields(true)
  if err=dec.Decode(&s); err!=nil || dec.Decode(new(any))!=io.EOF { return r,fmt.Errorf("invalid or unsupported CDI document") }
  switch s.Version { case "0.3.0","0.4.0","0.5.0","0.6.0","0.7.0","0.8.0","1.0.0","1.1.0": default: return r,fmt.Errorf("unsupported CDI version") }
+ r.SpecVersion=s.Version
  if s.Kind!="nvidia.com/gpu" || len(s.Devices)==0 || len(s.Devices)>256 { return r,fmt.Errorf("expected bounded nvidia.com/gpu device inventory") }
  deviceMap:=map[string]cdiEdits{}
  for _,d:=range s.Devices {
@@ -85,9 +99,11 @@ func CaptureNVIDIACDI(specFile, bundle, node, platform, root, image, driver, sel
  success:=false; defer func(){if !success { _=os.RemoveAll(bundle) }}()
  g:=gpuContract{SchemaVersion:1,RootDigest:root,ImageDigest:image,Platform:platform,NodeID:node,ObservedAt:now.UTC(),DriverVersion:driver,CDIDigest:r.Digest,CDIDevices:r.Devices,Mounts:[]gpuMount{}}
  seen:=map[string]bool{}
+ captured:=map[string]string{}
  total:=int64(0); cuda:=false
  warn:=func(s string){ if len(r.Findings)<64 { r.Findings=append(r.Findings,s) } }
  for _,e:=range edits {
+  r.DeclaredMounts+=len(e.Mounts); r.DeclaredHooks+=len(e.Hooks)
   if len(e.Env)>0 || len(e.Hooks)>0 || len(e.DeviceNodes)>0 || len(e.AdditionalGIDs)>0 || e.IntelRdt.Kind!=0 {warn("unmodeled environment, hook, device or other runtime edit; effective mount model incomplete")}
   for _,m:=range e.Mounts {
    if !cdiPath(m.HostPath) || !cdiPath(m.ContainerPath) || !gpuLibraryName.MatchString(path.Base(m.HostPath)) || !gpuLibraryName.MatchString(path.Base(m.ContainerPath)) || seen[m.ContainerPath] {warn("noncanonical, non-driver or duplicate mount omitted"); continue}
@@ -102,10 +118,20 @@ func CaptureNVIDIACDI(specFile, bundle, node, platform, root, image, driver, sel
    file:=fmt.Sprintf("library-%02d.so",len(g.Mounts))
    if err=os.WriteFile(filepath.Join(bundle,file),b,0600); err!=nil{return r,err}
    total+=int64(len(b)); cuda=cuda || path.Base(m.ContainerPath)=="libcuda.so.1"
-   g.Mounts=append(g.Mounts,gpuMount{Destination:m.ContainerPath,File:file,SHA256:shaBytes(b),ReadOnly:true})
+   digest:=shaBytes(b)
+   g.Mounts=append(g.Mounts,gpuMount{Destination:m.ContainerPath,File:file,SHA256:digest,ReadOnly:true})
+   captured[m.ContainerPath]=digest
   }
  }
- if !cuda {warn("no explicit libcuda.so.1 read-only mount")}
+ r.DeclaredCUDAAliases=declaredCDICUDAAliases(edits,captured)
+ if !cuda {
+  if len(r.DeclaredCUDAAliases)>0 {
+   warn("libcuda.so.1 is declared by a hook referencing captured provider bytes; hook execution and effective loader state are unverified")
+  } else {
+   warn("no explicit libcuda.so.1 read-only mount or supported declared alias")
+  }
+ }
+ r.CapturedBytes=total
  g.Complete=len(r.Findings)==0 && cuda; r.Complete=g.Complete; r.Mounts=len(g.Mounts)
  if r.Complete {r.Status=Pass}
  out,err:=json.MarshalIndent(g,"","  "); if err!=nil{return r,err}
@@ -114,3 +140,45 @@ func CaptureNVIDIACDI(specFile, bundle, node, platform, root, image, driver, sel
  return r,nil
 }
 func deviceMapHas(m map[string]cdiEdits,k string) bool { _,ok:=m[k];return ok }
+
+// Only report a narrow same-directory versioned CUDA alias declared by an
+// NVIDIA createContainer/create-symlinks hook. Never execute or project it.
+// Conflicting declarations, unmodeled commands and targets without captured
+// read-only bytes do not become evidence of an effective alias.
+func declaredCDICUDAAliases(edits []cdiEdits,captured map[string]string) []CDICUDAAlias {
+ type hook struct {
+  HookName string `yaml:"hookName"`
+  Path string `yaml:"path"`
+  Args []string `yaml:"args"`
+ }
+ sources:=map[string]map[string]bool{}
+ for _,e:=range edits {
+  for _,node:=range e.Hooks {
+   var h hook
+   if node.Decode(&h)!=nil || h.HookName!="createContainer" || !cdiPath(h.Path) || path.Base(h.Path)!="nvidia-cdi-hook" || len(h.Args)<4 || len(h.Args)>2048 || path.Base(h.Args[0])!="nvidia-cdi-hook" || h.Args[1]!="create-symlinks" || len(h.Args)%2!=0 {continue}
+   supported:=true
+   for i:=2;i<len(h.Args);i+=2 {if h.Args[i]!="--link" {supported=false;break}}
+   if !supported {continue}
+   for i:=2;i<len(h.Args);i+=2 {
+    src,dest,ok:=strings.Cut(h.Args[i+1],"::")
+    if !ok || !cdiPath(dest) || path.Base(dest)!="libcuda.so.1" {continue}
+    if sources[dest]==nil {sources[dest]=map[string]bool{}}
+    // Include invalid alternatives in conflict detection: no path traversal,
+    // no inferred links, and no claiming an uncaptured versioned source.
+    if path.Base(src)!=src || !strings.HasPrefix(src,"libcuda.so.") || !gpuLibraryName.MatchString(src) || src=="libcuda.so.1" {
+     sources[dest][""]=true;continue
+    }
+    sources[dest][path.Join(path.Dir(dest),src)]=true
+   }
+  }
+ }
+ var out []CDICUDAAlias
+ for dest,targets:=range sources {
+  if len(targets)!=1 {continue}
+  for src:=range targets {
+   if sha,ok:=captured[src];ok && src!="" {out=append(out,CDICUDAAlias{Destination:dest,DeclaredSource:src,SourceSHA256:sha})}
+  }
+ }
+ sort.Slice(out,func(i,j int)bool{return out[i].Destination<out[j].Destination})
+ return out
+}

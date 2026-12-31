@@ -154,6 +154,7 @@ int main(int argc,char **argv) {
                 cr=json.loads(process.stdout)
                 contract_data=json.loads((output/"contract.json").read_text())
                 assert cr["captured_mounts"]==mount_count and cr["complete"]==(expected==0)
+                assert cr["captured_bytes"]==sum((output/m["file"]).stat().st_size for m in contract_data["mounts"])
                 assert contract_data["cdi_digest"]==d.digest(spec_file.read_bytes())
                 assert contract_data["cdi_devices"]==[device]
                 for m in contract_data["mounts"]:
@@ -167,6 +168,7 @@ int main(int argc,char **argv) {
                 assert not output.exists()
                 rows.append({"case":"cdi-"+label,"exit":expected})
             print("CDI control",label,"exit",expected)
+            return cr if mount_count is not None else None
         capture("selected",base_spec,"nvidia.com/gpu=0",0,1)
         capture("hook-incomplete",base_spec,"nvidia.com/gpu=1",2,1)
         capture("unknown-device",base_spec,"nvidia.com/gpu=2",2,None)
@@ -176,6 +178,23 @@ int main(int argc,char **argv) {
         noexec=json.loads(json.dumps(base_spec))
         noexec["containerEdits"]["mounts"][0]["options"]=["ro","bind","noexec"]
         capture("noexec",noexec,"nvidia.com/gpu=0",2,0)
+        # Actual Toolkit 1.20.3 uses versioned driver files and create-symlinks
+        # hooks. Reproduce that shape with mock bytes; never execute hooks.
+        versioned=tmp/"libcuda.so.580.82.07"
+        versioned.write_bytes(good_bytes)
+        realistic=json.loads(json.dumps(base_spec))
+        dest="/opt/binwake-gpu/libcuda.so.580.82.07"
+        alias="/opt/binwake-gpu/libcuda.so.1"
+        realistic["cdiVersion"]="0.5.0"
+        realistic["containerEdits"]["mounts"]=[{"hostPath":str(versioned),"containerPath":dest,"options":["ro","nosuid","nodev","rbind","rprivate"]}]
+        realistic["containerEdits"]["hooks"]=[{"hookName":"createContainer","path":"/usr/bin/nvidia-cdi-hook","args":["nvidia-cdi-hook","create-symlinks","--link","libcuda.so.580.82.07::"+alias]}]
+        rr=capture("versioned-alias-unapplied",realistic,"nvidia.com/gpu=0",2,1)
+        assert rr["cdi_version"]=="0.5.0" and rr["declared_mounts"]==1 and rr["declared_hooks"]==1
+        assert rr["declared_cuda_aliases"]==[{"destination":alias,"declared_source":dest,"source_sha256":d.digest(good_bytes)}]
+        conflict=json.loads(json.dumps(realistic))
+        conflict["containerEdits"]["hooks"][0]["args"]+=["--link","../libcuda.so.580.82.07::"+alias]
+        rr=capture("conflicting-alias",conflict,"nvidia.com/gpu=0",2,1)
+        assert not rr.get("declared_cuda_aliases")
         if len(sys.argv) > 2:
             pathlib.Path(sys.argv[2]).write_text(json.dumps({"mock_cuda_only": True, "cases": rows}, indent=2)+"\n")
         print("GPU projection controls passed; no GPU or CUDA runtime was exercised")
