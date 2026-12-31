@@ -143,3 +143,37 @@ and ARM64 runners, recording the pulled immutable base reference and actual
 loader SHA-256; the mock GPU projection runs on both native architectures.
 Workflow execution and outcomes must be verified separately; the existence
 of a workflow is not evidence that its checks passed.
+
+### NVIDIA CDI inventory and explicitly declared plugin roots (experimental)
+
+Capture from a trusted, locally generated NVIDIA Toolkit CDI specification:
+```sh
+binwake gpu-cdi-capture --spec /var/run/cdi/nvidia.yaml --bundle ./gpu-evidence \
+  --node-id NODE --platform linux/amd64 --root-digest sha256:ROOT \
+  --image-digest sha256:CHILD --driver 550.54.14 --devices nvidia.com/gpu=0
+```
+Use actual observed node identity, driver version and immutable image digests.
+Capture reads common edits and selected device edits only; it copies bounded
+regular read-only driver files, records byte and CDI spec digests, and writes
+a private capture directory. It never runs hooks or follows final symlinks.
+Unmodeled mounts, environment, hooks, device nodes, missing evidence and
+other runtime edits leave the contract INCONCLUSIVE. Real generated CDI
+specs can contain all of these; capture is not equivalent to an effective
+OCI runtime configuration and a partial bundle must not be promoted to
+complete manually to manufacture a PASS. Restrict capture to authorized
+node-local evidence; do not publish proprietary driver bytes.
+
+```sh
+binwake gpu-preflight --image IMAGE@sha256:DIGEST \
+  --contract gpu-evidence/contract.json --bundle gpu-evidence \
+  --node-id NODE --min-driver 535.104.05 \
+  --plugins /app/native-plugin.so --plugin-loader /lib64/ld-linux-x86-64.so.2
+```
+Plugin inputs are explicit independent native dependency roots. This models
+their bounded DT_NEEDED/ABI graph, not arbitrary runtime-selected dlopen
+paths, dlsym, process symbol interposition, driver API calls, or GPU hardware.
+An unmodeled host symbol is INCONCLUSIVE.
+
+The official NVIDIA image workflow compares two CPU commands against static
+inspection of immutable NVIDIA CUDA image digests. It does not certify CUDA
+execution. Native CUDA smoke tests still require actual GPU hardware.

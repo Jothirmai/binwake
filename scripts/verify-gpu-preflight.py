@@ -45,7 +45,7 @@ def main():
             print("Mock driver native oracle", lib.parent.name, "exit", rc)
 
         rows = []
-        def check(label, data, expected, code, mutate=None, target_image=None):
+        def check(label, data, expected, code, mutate=None, target_image=None, extra=()):
             copied.write_bytes(data)
             c = json.loads(json.dumps(baseline))
             c["mounts"][0]["sha256"] = d.digest(data)
@@ -54,7 +54,7 @@ def main():
             contract.write_text(json.dumps(c))
             r = subprocess.run([binary, "gpu-preflight", "--layout", str(target_image or image), "--contract", str(contract),
                                 "--bundle", str(bundle), "--node-id", "fixture-node",
-                                "--min-driver", "535.104.05"], capture_output=True, text=True, timeout=60)
+                                "--min-driver", "535.104.05", *extra], capture_output=True, text=True, timeout=60)
             report = json.loads(r.stdout)
             codes = [f["code"] for f in report["findings"]]
             codes += [f["code"] for x in (report.get("projected") or {}).get("results", [])
@@ -107,6 +107,72 @@ def main():
         static_root, static_child = d.layout(static_image, [("app", static_app.read_bytes(), 0o755), files[-1]])
         check("not-traversed", good_bytes, 2, "GPU_DRIVER_NOT_TRAVERSED",
               lambda c: c.update(root_digest=static_root, image_digest=static_child), static_image)
+        # A native dlopen/dlsym control, plus a declared independent plugin graph.
+        # Actual host-process lookup is not certified by the static graph.
+        plugin_src = tmp / "plugin.c"
+        plugin_src.write_text("extern int fixture_value(void); int plugin_value(void){return fixture_value();}\n")
+        plugin = tmp / "plugin.so"
+        d.run("cc", "-shared", "-fPIC", "-nostdlib", "-Wl,-rpath,/opt/binwake-gpu",
+              "-o", str(plugin), str(plugin_src), str(good))
+        caller = tmp / "dlopen-caller"
+        d.run("cc", "-x", "c", "-o", str(caller), "-", "-ldl", input=b"""
+#include <dlfcn.h>
+int main(int argc,char **argv) {
+  if(argc != 2) return 3;
+  void *h=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
+  if(!h) return 1;
+  int (*f)(void)=(int(*)(void))dlsym(h,"plugin_value");
+  return !f || f()!=42;
+}
+""")
+        for lib, want in ((good, 0), (bad, 1)):
+            runtime = subprocess.run([str(caller), str(plugin)], env={"PATH":"/usr/bin:/bin","LD_LIBRARY_PATH":str(lib.parent)}, timeout=10)
+            assert runtime.returncode == want, (runtime.returncode, want)
+            print("Native dlopen oracle", lib.parent.name, runtime.returncode)
+        plugin_image=tmp/"plugin-image"
+        pr,pc=d.layout(plugin_image, [("app",static_app.read_bytes(),0o755), files[1],files[-1],("plugin.so",plugin.read_bytes(),0o644)])
+        bind_plugin=lambda c:c.update(root_digest=pr,image_digest=pc)
+        opts=("--plugins","/plugin.so","--plugin-loader",str(loader))
+        check("declared-dlopen-good", good_bytes, 0, "GPU_PROJECTED_STARTUP_MATCH", bind_plugin, plugin_image,opts)
+        # Plugin host exports are not modeled: missing symbol can be inconclusive.
+        check("declared-dlopen-host-symbol", bad.read_bytes(), 2, "PLUGIN_HOST_SYMBOL_UNVERIFIED", bind_plugin, plugin_image,opts)
+
+        # CDI fixtures: select only the requested device and preserve spec hash.
+        spec_file=tmp/"nvidia.yaml"
+        base_spec={
+            "cdiVersion":"0.6.0","kind":"nvidia.com/gpu",
+            "containerEdits":{"mounts":[{"hostPath":str(good),"containerPath":"/opt/binwake-gpu/libcuda.so.1","options":["ro","bind"]}]},
+            "devices":[{"name":"0","containerEdits":{}},{"name":"1","containerEdits":{"hooks":[{"hookName":"createContainer","path":"/never-executed"}]}}]}
+        def capture(label, document, device, expected, mount_count):
+            output=tmp/("cdi-"+label)
+            spec_file.write_text(json.dumps(document))
+            process=subprocess.run([binary,"gpu-cdi-capture","--spec",str(spec_file),"--bundle",str(output),
+                    "--node-id","fixture-node","--platform","linux/"+d.ARCH,"--root-digest",root,"--image-digest",child,
+                    "--driver","550.54.14","--devices",device],capture_output=True,text=True,timeout=30)
+            assert process.returncode==expected, (process.stdout,process.stderr)
+            if mount_count is not None:
+                cr=json.loads(process.stdout)
+                contract_data=json.loads((output/"contract.json").read_text())
+                assert cr["captured_mounts"]==mount_count and cr["complete"]==(expected==0)
+                assert contract_data["cdi_digest"]==d.digest(spec_file.read_bytes())
+                assert contract_data["cdi_devices"]==[device]
+                for m in contract_data["mounts"]:
+                    assert d.digest((output/m["file"]).read_bytes())==m["sha256"]
+                if expected==0:
+                    projected=subprocess.run([binary,"gpu-preflight","--layout",str(image),"--contract",str(output/"contract.json"),
+                        "--bundle",str(output),"--node-id","fixture-node","--min-driver","535.104.05"],capture_output=True,text=True,timeout=60)
+                    assert projected.returncode==0,projected.stdout
+                rows.append({"case":"cdi-"+label,"exit":expected,"report":cr})
+            else:
+                assert not output.exists()
+                rows.append({"case":"cdi-"+label,"exit":expected})
+            print("CDI control",label,"exit",expected)
+        capture("selected",base_spec,"nvidia.com/gpu=0",0,1)
+        capture("hook-incomplete",base_spec,"nvidia.com/gpu=1",2,1)
+        capture("unknown-device",base_spec,"nvidia.com/gpu=2",2,None)
+        writable=json.loads(json.dumps(base_spec))
+        writable["containerEdits"]["mounts"][0]["options"]=["rw","bind"]
+        capture("writable",writable,"nvidia.com/gpu=0",2,0)
         if len(sys.argv) > 2:
             pathlib.Path(sys.argv[2]).write_text(json.dumps({"mock_cuda_only": True, "cases": rows}, indent=2)+"\n")
         print("GPU projection controls passed; no GPU or CUDA runtime was exercised")

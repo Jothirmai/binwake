@@ -45,6 +45,8 @@ type gpuContract struct {
 	ObservedAt    time.Time  `json:"observed_at"`
 	DriverVersion string     `json:"driver_version"`
 	Complete      bool       `json:"complete"`
+	CDIDigest     string     `json:"cdi_digest,omitempty"`
+	CDIDevices    []string   `json:"cdi_devices,omitempty"`
 	Mounts        []gpuMount `json:"mounts"`
 	hash          string
 }
@@ -148,7 +150,8 @@ func parseGPUContract(b []byte, bundle, nodeID string, now time.Time, maxAge tim
 		maxAge > 24*time.Hour || g.ObservedAt.After(now) || now.Sub(g.ObservedAt) > maxAge {
 		return nil, fmt.Errorf("GPU contract is incomplete, stale, future-dated, or not bound to the expected node/platform/digests")
 	}
-	if _, err := gpuVersion(g.DriverVersion); err != nil {
+	if g.CDIDigest != "" && (!validDigest(g.CDIDigest) || len(g.CDIDevices) == 0 || len(g.CDIDevices) > 32) { return nil, fmt.Errorf("invalid CDI provenance") }
+ if _, err := gpuVersion(g.DriverVersion); err != nil {
 		return nil, err
 	}
 	if len(g.Mounts) == 0 || len(g.Mounts) > 32 {
@@ -238,6 +241,11 @@ func (g *gpuContract) overlay(f *filesystem, platform, root, digest string) *fai
 // GPUPreflight deliberately never upgrades generic static evidence. It runs
 // the same ABI resolver in a separately bound, conditional file-mount model.
 func GPUPreflight(ctx context.Context, ref, layout, contract, bundle, nodeID, minDriver string, maxAge time.Duration, now time.Time) GPUReport {
+ return GPUPreflightPlugins(ctx, ref, layout, contract, bundle, nodeID, minDriver, maxAge, now, "", "")
+}
+
+// GPUPreflightPlugins checks explicitly declared plugin roots, not arbitrary dlopen calls.
+func GPUPreflightPlugins(ctx context.Context, ref, layout, contract, bundle, nodeID, minDriver string, maxAge time.Duration, now time.Time, plugins, loader string) GPUReport {
 	r := GPUReport{SchemaVersion: 1, Scope: "operator-supplied GPU file-mount and minimum driver policy; NOT CUDA runtime verification",
 		Status: Unknown, Findings: []Finding{}, MinDriverVersion: minDriver}
 	stop := func(status Status, code, msg string) GPUReport {
@@ -265,6 +273,9 @@ func GPUPreflight(ctx context.Context, ref, layout, contract, bundle, nodeID, mi
 	actual, _ := gpuVersion(g.DriverVersion)
 	o := DefaultOptions()
 	o.Platform, o.RequirePlatforms, o.Dependencies, o.ABI = g.Platform, g.Platform, true, true
+ o.Plugins, o.PluginLoader = plugins, loader
+ if plugins != "" { r.Scope += "; declared independent plugin roots only, not actual dlopen invocation" }
+ if err := o.Validate(); err != nil { return stop(Unknown, "GPU_PLUGIN_POLICY_INVALID", err.Error()) }
 	base := Scan(ctx, ref, layout, o)
 	r.ImageOnly = &base
 	if gpuSelectedResult(base, g) == nil {
