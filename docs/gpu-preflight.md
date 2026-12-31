@@ -185,3 +185,39 @@ bytes actually captured, and a narrowly recognized same-directory versioned
 CUDA provider alias declared by a NVIDIA create-symlinks hook.
 The alias is explicitly **declared**, not applied. Even when its target
 bytes are captured, the presence of hooks leaves the contract incomplete.
+
+### Same-host CDI / CUDA kernel oracle (staging only)
+
+For the next validation stage, `scripts/verify-nvidia-toolkit-runtime.py`
+requires a dedicated, authorized Linux host with one physical NVIDIA GPU,
+Docker with CDI already enabled, NVIDIA Container Toolkit, and a trusted
+locally generated spec registered with the local Docker daemon. It does not
+install drivers, change daemon configuration, or use privileged containers.
+Build `scripts/cuda-kernel-smoke.c` using a compiler compatible with the
+target container's libc (the native probe uses the Driver API and PTX, not
+the CUDA SDK):
+
+```sh
+cc -O2 -Wall -Wextra -Werror scripts/cuda-kernel-smoke.c -o cuda-kernel-smoke -ldl
+python3 scripts/verify-nvidia-toolkit-runtime.py \
+  --binary ./binwake --spec /var/run/cdi/nvidia.yaml \
+  --image nvidia/cuda@sha256:0f6bfcbf267e65123bcc2287e2153dedfc0f24772fb5ce84afe16ac4b2fada95 \
+  --probe ./cuda-kernel-smoke --output ./private-runtime-evidence \
+  --min-driver "$WORKLOAD_MINIMUM_DRIVER"
+```
+
+The script verifies the image's native manifest, captures the actual CDI
+spec and driver file digests, runs a no-device negative control, then uses
+Docker's CDI device request to run one actual GPU kernel. It verifies the
+returned value (42) and compares the loaded CUDA provider's in-container
+SHA-256 with the captured provider/declared alias SHA-256. The mounted probe
+is not part of the immutable image scanned by Binwake; the image-only check
+covers `/bin/true` rather than the external probe. An oracle match does not
+override an incomplete static projection: the script returns exit 2 when
+static GPU projection remains inconclusive, even if the kernel passes.
+Keep the runtime report and driver bundle private; only publish explicitly
+reviewed, scoped metadata and results.
+
+This harness has been compiled/syntax-checked and its no-driver control has
+been exercised in a CPU-only environment. It has **not yet** been executed
+end-to-end on a CDI-enabled physical GPU host.
