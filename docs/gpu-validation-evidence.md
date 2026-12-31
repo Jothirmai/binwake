@@ -1,0 +1,62 @@
+# Scoped GPU and native loader validation evidence
+
+Experimental branch; not a claim of deployment readiness or NVIDIA endorsement.
+Source commit `fe290364ae74a0e3db4b2b3099fd4afe254838a1`.
+
+## Physical NVIDIA GPU smoke test (2026-12-31)
+
+Free Google Colab T4 runtime. Compiled the pinned repository's
+`scripts/cuda-smoke.c` with `cc -O2 -Wall -Wextra -Werror ... -ldl`.
+Source SHA-256 `7c16f5736897b3e9c883f5da323cb3da68236b2f8f8bd6951c0f7a369370e91e`.
+The runtime-reported results were:
+
+- NVIDIA Tesla T4; driver 580.82.07; 15360 MiB reported memory.
+- Probe exit 0: `{"status":"PASS","devices":1,"cuda_driver_api_version":13000}`.
+- PyTorch CUDA 13.0 GPU kernel arithmetic over 4096 int64 elements; sum
+  25163776 matched the expected result; explicit GPU synchronization succeeded.
+- 2026-12-31T10:04:37.538463+00:00.
+- Neither Docker nor `nvidia-ctk` was available in the Colab runtime. This
+  proves the native CUDA smoke probe on real GPU hardware, not that the
+  projected GPU file-mount model matches a real NVIDIA Toolkit container.
+  The notebook is kept private; no driver bytes were published.
+
+## Native differential testing
+
+[CI evidence and downloadable artifacts](https://github.com/Jothirmai/binwake/actions/runs/52944512382).
+36 compiler-generated ELF controls: Ubuntu 24.04, Debian Bookworm and Alpine
+3.22 on native AMD64 and ARM64, with absolute DT_NEEDED and ORIGIN RUNPATH
+lookup. Positive label means actual injected startup defect.
+
+| Classification | Count |
+|---|---:|
+| True positive | 24 |
+| True negative | 12 |
+| False positive | 0 |
+| False negative | 0 |
+| Inconclusive | 0 |
+
+Observed 0/12 false positives and 0/24 false negatives **only in those
+controlled fixtures**. Do not extrapolate these to a production error rate.
+Reproduce the tally using `scripts/summarize-loader-oracle.py` after extracting
+the loader artifacts into directories named `loader-*`.
+
+Mock GPU projection and CDI capture controls also pass on both architectures:
+correct and missing-symbol libraries, architecture and driver-policy failures,
+tampered and stale evidence, unsupported mounts, explicit plugin graph,
+missing plugin host symbol (inconclusive), selected CDI device, unmodeled
+hook, unknown device and writable mount. Real native dlopen positive/negative
+controls use a **mock** library. The negative host-symbol case intentionally
+remains INCONCLUSIVE, not a false PASS.
+
+## Official NVIDIA CUDA images
+
+[First run](https://github.com/Jothirmai/binwake/actions/runs/52944512562):
+actual CPU execution of /bin/true and /bin/bash --version on two immutable
+official images. CUDA 12.8.1 Ubuntu 24.04: both static PASS matched native
+exit 0. CUDA 12.4.1 Ubuntu 22.04: both native exits 0, but static
+INCONCLUSIVE because the ld.so.cache has a minimum kernel requirement.
+The rerun explicitly declares the native oracle's Docker host kernel; this
+is justified for this test, not a default for production deployment.
+
+No GPU workload in the NVIDIA images was executed in GitHub Actions.
+No external engineering team adoption has been verified.
