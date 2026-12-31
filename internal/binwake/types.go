@@ -110,6 +110,8 @@ func result(p, d string, s Status, code, msg string) Result {
 }
 
 type Options struct {
+	gpu                      *gpuContract `json:"-"` // only GPUPreflight can supply this
+	GPUContractHash          string       `json:",omitempty"` // separate projected policy binding
 	Platform                 string // "all", "linux/amd64", or "linux/arm64"
 	Command                  string // optional literal executable override (no shell)
 	MaxCompressed            int64
@@ -145,6 +147,9 @@ func DefaultOptions() Options {
 	return Options{Platform: "all", MaxCompressed: 512 << 20, MaxUncompressed: 2 << 30, MaxEntries: 250000, MaxImages: 32, Parallel: 1}
 }
 func (o Options) Validate() error {
+	if (o.gpu == nil) != (o.GPUContractHash == "") || (o.gpu != nil && (!validDigest(o.GPUContractHash) || o.Platform != o.gpu.Platform || o.RequirePlatforms != o.gpu.Platform || !o.ABI || o.Deployment != nil || o.Parallel != 1)) {
+		return errors.New("invalid GPU projection policy")
+	}
 	if err := validateAssertions(o.Assertions); err != nil {
 		return err
 	}
@@ -265,3 +270,4 @@ func (r *Report) applyRequired(required []string) {
 		r.Results = append(r.Results, result(p, "", status, code, msg))
 	}
 }
+
