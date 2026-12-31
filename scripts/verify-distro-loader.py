@@ -107,42 +107,49 @@ def main():
     rows = []
     with tempfile.TemporaryDirectory(prefix="binwake-distro-") as name:
         tmp = pathlib.Path(name)
-        # Explicit DT_NEEDED absolute path: reproducible even when distros
-        # differ in ld.so.cache or default directory layouts.
-        target = tmp / "mounted" / "libbinwake_distro.so.1"
-        target.parent.mkdir()
-        app, loader, good, bad = compiler_fixture(tmp, str(target), str(target.parent))
-        common = [("app", app.read_bytes(), 0o755),
-                  (str(loader).lstrip("/"), loader.read_bytes(), 0o755)]
         os_release = pathlib.Path("/etc/os-release").read_text().strip()
         print("Native distro:", os_release.replace("\n", " | "))
-        print("Native loader:", loader, digest(loader.read_bytes()), "platform", ARCH)
-        for case, provider, expected in (("present", good, "PASS"),
-                                          ("missing", None, "FAIL"),
-                                          ("symbol-removed", bad, "FAIL")):
-            target.unlink(missing_ok=True)
-            files = list(common)
-            if provider is not None:
-                shutil.copyfile(provider, target)
-                files.append((str(target).lstrip("/"), provider.read_bytes(), 0o644))
-            path = tmp / ("layout-" + case)
-            root, image = layout(path, files)
-            rc, diagnostic = oracle(app, {"PATH": "/usr/bin:/bin", "LD_BIND_NOW": "1", "LC_ALL": "C"})
-            if expected == "PASS":
-                assert rc == 0, (case, rc, diagnostic)
-            else:
-                assert rc != 0 and diagnostic, (case, rc, diagnostic)
-                assert ("libbinwake_distro" in diagnostic or "fixture_value" in diagnostic), diagnostic
-            row = {"case": case, "platform": "linux/" + ARCH, "loader": str(loader),
-                   "loader_sha256": digest(loader.read_bytes()), "root_digest": root,
-                   "image_digest": image, "native_exit": rc, "native_diagnostic": diagnostic,
-                   "expected": expected}
-            if not a.oracle_only:
-                sr, report = scan(str(pathlib.Path(a.binwake).resolve()), path)
-                row.update(scanner_exit=sr, scanner_status=report["status"], scanner_report=report)
-                assert (sr, report["status"]) == (0 if expected == "PASS" else 1, expected), row
-            rows.append(row)
-            print(json.dumps({k: v for k, v in row.items() if k != "scanner_report"}, sort_keys=True))
+        for search in ("absolute-needed", "origin-runpath"):
+            work = tmp / search
+            work.mkdir()
+            target = work / "mounted" / "libbinwake_distro.so.1"
+            target.parent.mkdir()
+            # Test both explicit DT_NEEDED and a SONAME resolved through the
+            # real loader's $ORIGIN RUNPATH expansion.
+            soname, rpath = ((str(target), str(target.parent)) if search == "absolute-needed"
+                             else (target.name, "$ORIGIN/mounted"))
+            app, loader, good, bad = compiler_fixture(work, soname, rpath)
+            installed = (str(target).lstrip("/") if search == "absolute-needed"
+                         else "mounted/" + target.name)
+            common = [("app", app.read_bytes(), 0o755),
+                      (str(loader).lstrip("/"), loader.read_bytes(), 0o755)]
+            print("Native loader:", loader, digest(loader.read_bytes()), "platform", ARCH, "search", search)
+            for case, provider, expected in (("present", good, "PASS"),
+                                              ("missing", None, "FAIL"),
+                                              ("symbol-removed", bad, "FAIL")):
+                target.unlink(missing_ok=True)
+                files = list(common)
+                if provider is not None:
+                    shutil.copyfile(provider, target)
+                    files.append((installed, provider.read_bytes(), 0o644))
+                path = work / ("layout-" + case)
+                root, image = layout(path, files)
+                rc, diagnostic = oracle(app, {"PATH": "/usr/bin:/bin", "LD_BIND_NOW": "1", "LC_ALL": "C"})
+                if expected == "PASS":
+                    assert rc == 0, (case, rc, diagnostic)
+                else:
+                    assert rc != 0 and diagnostic, (case, rc, diagnostic)
+                    assert ("libbinwake_distro" in diagnostic or "fixture_value" in diagnostic), diagnostic
+                row = {"case": case, "search": search, "platform": "linux/" + ARCH, "loader": str(loader),
+                       "loader_sha256": digest(loader.read_bytes()), "root_digest": root,
+                       "image_digest": image, "native_exit": rc, "native_diagnostic": diagnostic,
+                       "expected": expected}
+                if not a.oracle_only:
+                    sr, report = scan(str(pathlib.Path(a.binwake).resolve()), path)
+                    row.update(scanner_exit=sr, scanner_status=report["status"], scanner_report=report)
+                    assert (sr, report["status"]) == (0 if expected == "PASS" else 1, expected), row
+                rows.append(row)
+                print(json.dumps({k: v for k, v in row.items() if k != "scanner_report"}, sort_keys=True))
     result = {"os_release": os_release, "oracle_only": a.oracle_only, "cases": rows}
     if a.output:
         a.output.write_text(json.dumps(result, indent=2) + "\n")

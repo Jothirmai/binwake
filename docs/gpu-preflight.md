@@ -127,12 +127,13 @@ and executes only these controls natively: present provider, missing provider,
 and required symbol removed. It independently compares loader exit and
 diagnostic with the static scanner on the exact compiled ELF bytes. This is
 not a claim about all distro loader behavior: it uses explicit dependency
-paths and a libc-free startup control.
+paths, $ORIGIN RUNPATH searches and libc-free startup controls.
 
 The GPU projection suite compiles mock DSOs with the CUDA driver SONAME,
 not NVIDIA GPU code. It tests a correct provider, removed symbol, wrong ELF
 machine, insufficient declared driver, tampered bytes, missing/incomplete,
-stale, node/image mismatch, unsafe destination and writable mount. A
+stale, node/image mismatch, unsafe destination, writable mount, wrong SONAME
+and a driver not traversed by the startup graph. A
 separate native mock-loader control confirms the correct and missing-symbol
 fixture behavior. Real NVIDIA driver/device initialization requires access
 to actual GPU hardware and remains a separate stage.

@@ -45,14 +45,14 @@ def main():
             print("Mock driver native oracle", lib.parent.name, "exit", rc)
 
         rows = []
-        def check(label, data, expected, code, mutate=None):
+        def check(label, data, expected, code, mutate=None, target_image=None):
             copied.write_bytes(data)
             c = json.loads(json.dumps(baseline))
             c["mounts"][0]["sha256"] = d.digest(data)
             if mutate:
                 mutate(c)
             contract.write_text(json.dumps(c))
-            r = subprocess.run([binary, "gpu-preflight", "--layout", str(image), "--contract", str(contract),
+            r = subprocess.run([binary, "gpu-preflight", "--layout", str(target_image or image), "--contract", str(contract),
                                 "--bundle", str(bundle), "--node-id", "fixture-node",
                                 "--min-driver", "535.104.05"], capture_output=True, text=True, timeout=60)
             report = json.loads(r.stdout)
@@ -92,6 +92,21 @@ def main():
               lambda c: c["mounts"][0].update(destination="/unverified/libcuda.so.1"))
         check("writable-mount", good_bytes, 2, "GPU_CONTRACT_UNVERIFIED",
               lambda c: c["mounts"][0].update(read_only=False))
+        # Wrong SONAME: an arbitrary renamed object is not trusted as a CUDA provider.
+        other = good_bytes.replace(b"libcuda.so.1", b"libfake.so.1")
+        assert other != good_bytes
+        check("wrong-soname", other, 2, "GPU_MOUNT_UNVERIFIED")
+        # If libcuda is only available for a possible future dlopen(), a
+        # static startup that does not traverse it cannot yield GPU PASS.
+        static_src = tmp / "static.c"
+        static_src.write_text((tmp / "main.c").read_text().replace("extern int fixture_value(void);", "static int fixture_value(void) { return 42; }"))
+        static_app = tmp / "static-app"
+        d.run("cc", "-nostdlib", "-static", "-no-pie", "-fno-stack-protector",
+              "-o", str(static_app), str(static_src))
+        static_image = tmp / "static-image"
+        static_root, static_child = d.layout(static_image, [("app", static_app.read_bytes(), 0o755), files[-1]])
+        check("not-traversed", good_bytes, 2, "GPU_DRIVER_NOT_TRAVERSED",
+              lambda c: c.update(root_digest=static_root, image_digest=static_child), static_image)
         if len(sys.argv) > 2:
             pathlib.Path(sys.argv[2]).write_text(json.dumps({"mock_cuda_only": True, "cases": rows}, indent=2)+"\n")
         print("GPU projection controls passed; no GPU or CUDA runtime was exercised")

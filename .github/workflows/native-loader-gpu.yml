@@ -47,6 +47,7 @@ jobs:
           DOCKER
           docker build --build-arg "BASE=$base" -t binwake-loader-oracle "$RUNNER_TEMP/distro-context"
           docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            --user "$(id -u):$(id -g)" -e HOME=/tmp \
             -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/binwake:/binwake:ro" \
             -v "$RUNNER_TEMP/distro-evidence:/evidence" binwake-loader-oracle \
             python3 /repo/scripts/verify-distro-loader.py /binwake --output /evidence/native-loader.json
