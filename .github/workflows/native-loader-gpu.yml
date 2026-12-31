@@ -1,0 +1,84 @@
+name: Native loader and GPU preflight validation
+on:
+  push:
+    branches: [feature/gpu-runtime-preflight]
+  pull_request:
+    paths:
+      - 'internal/binwake/gpu.go'
+      - 'cmd/binwake/gpu.go'
+      - 'scripts/verify-distro-loader.py'
+      - 'scripts/verify-gpu-preflight.py'
+      - 'scripts/cuda-smoke.c'
+      - '.github/workflows/native-loader-gpu.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  loader:
+    name: Native loader (${{ matrix.distro }}, ${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        distro: ['ubuntu:24.04', 'debian:bookworm-slim', 'alpine:3.22']
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - name: Build native static scanner
+        run: CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags '-X main.version=v0.0.0-ci' -o "$RUNNER_TEMP/binwake" ./cmd/binwake
+      - name: Compile and compare native distro fixtures with static scanner
+        env:
+          DISTRO: ${{ matrix.distro }}
+        run: |
+          set -euo pipefail
+          docker pull "$DISTRO"
+          base="$(docker image inspect --format '{{index .RepoDigests 0}}' "$DISTRO")"
+          echo "Immutable distro base: $base"
+          mkdir -p "$RUNNER_TEMP/distro-context" "$RUNNER_TEMP/distro-evidence"
+          cat > "$RUNNER_TEMP/distro-context/Dockerfile" <<'DOCKER'
+          ARG BASE
+          FROM ${BASE}
+          RUN if command -v apk >/dev/null; then apk add --no-cache build-base binutils python3; else apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev binutils python3 && rm -rf /var/lib/apt/lists/*; fi
+          DOCKER
+          docker build --build-arg "BASE=$base" -t binwake-loader-oracle "$RUNNER_TEMP/distro-context"
+          docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+            -e PYTHONDONTWRITEBYTECODE=1 -v "$PWD:/repo:ro" -v "$RUNNER_TEMP/binwake:/binwake:ro" \
+            -v "$RUNNER_TEMP/distro-evidence:/evidence" binwake-loader-oracle \
+            python3 /repo/scripts/verify-distro-loader.py /binwake --output /evidence/native-loader.json
+          printf '%s\n' "$base" > "$RUNNER_TEMP/distro-evidence/base-image.txt"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: loader-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/distro-evidence/
+  gpu-projection:
+    name: Mock GPU driver projection (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-version: '1.27.5'
+          cache: true
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags '-X main.version=v0.0.0-ci' -o "$RUNNER_TEMP/binwake" ./cmd/binwake
+      - name: Verify GPU contract against native mock driver library
+        run: python3 scripts/verify-gpu-preflight.py "$RUNNER_TEMP/binwake" "$RUNNER_TEMP/gpu-preflight.json"
+      - name: Compile CUDA smoke probe (no physical GPU is assumed)
+        run: cc -O2 -Wall -Wextra -Werror scripts/cuda-smoke.c -o "$RUNNER_TEMP/cuda-smoke" -ldl
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: gpu-projection-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/gpu-preflight.json

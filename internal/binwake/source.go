@@ -55,6 +55,10 @@ func Scan(ctx context.Context, ref, layoutDir string, o Options) Report {
 		if o.MaxDiscardedPayloadBytes != nil {
 			r.Checks = append(r.Checks, "layer-payload-budget")
 		}
+		if o.gpu != nil {
+			r.Checks = append(r.Checks, "gpu-projected-libraries")
+			r.ContractHash = o.GPUContractHash
+		}
 		if o.Dependencies {
 			r.Checks = append(r.Checks, "dependencies", "gnu-versions")
 		}
@@ -426,6 +430,14 @@ func (s *scanner) image(img v1.Image, digest v1.Hash, size int64, expected *v1.P
 			return
 		}
 	}
+	if s.o.gpu != nil {
+		if failure := s.o.gpu.overlay(f, p, s.report.RootDigest, d); failure != nil {
+			r.Status = failure.status
+			r.Findings = append(r.Findings, failure.finding)
+			s.add(r)
+			return
+		}
+	}
 	f.recordAccess = s.o.Permissions || s.o.Deployment != nil
 	f.check(&cfg, strings.TrimPrefix(p, "linux/"), s.o.Command, &r)
 	if r.Status == Pass && s.o.Deployment != nil {
@@ -508,3 +520,4 @@ func (s *scanner) checkLocalMetadata(d v1.Descriptor) error {
 	}
 	return nil
 }
+

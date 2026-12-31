@@ -18,7 +18,7 @@ import (
 var version = "dev"
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "Binwake — native container startup validation\n\nUsage:\n  binwake check [options] IMAGE\n  binwake check [options] --layout DIRECTORY\n  binwake check [options] --oci-archive FILE\n  binwake check [options] --deployment FILE --container NAME\n  binwake compare --baseline REPORT --candidate REPORT\n  binwake attest --report REPORT --key PRIVATE.pem\n  binwake predicate --report REPORT\n  binwake verify --attestation FILE --key PUBLIC.pem --digest DIGEST --policy-hash HASH --platforms LIST --checks LIST\n  binwake batch --refs FILE [--policy-file FILE]\n  binwake workload --deployment FILE\n  binwake target-profile\n  binwake observe --pod FILE --node FILE --report FILE --container NAME\n  binwake manifest-proof --image IMAGE_AT_DIGEST\n  binwake runtime --trusted-image --image IMAGE --report REPORT --platform PLATFORM\n  binwake publish --image IMAGE --attestation FILE --key PUBLIC.pem\n  binwake discover --image IMAGE\n  binwake admission --policy FILE --key PUBLIC.pem [--request FILE | --tls-cert FILE --tls-key FILE]\n  binwake render --report REPORT --format junit|sarif|cyclonedx\n  binwake version\n\nOptions go before IMAGE. Exit codes: 0 pass, 1 definite failure, 2 incomplete/usage.")
+	fmt.Fprintln(w, "Binwake — native container startup validation\n\nUsage:\n  binwake check [options] IMAGE\n  binwake check [options] --layout DIRECTORY\n  binwake check [options] --oci-archive FILE\n  binwake check [options] --deployment FILE --container NAME\n  binwake compare --baseline REPORT --candidate REPORT\n  binwake attest --report REPORT --key PRIVATE.pem\n  binwake predicate --report REPORT\n  binwake verify --attestation FILE --key PUBLIC.pem --digest DIGEST --policy-hash HASH --platforms LIST --checks LIST\n  binwake batch --refs FILE [--policy-file FILE]\n  binwake workload --deployment FILE\n  binwake target-profile\n  binwake gpu-preflight --contract FILE --bundle DIR --node-id ID --min-driver VERSION --image IMAGE_AT_DIGEST\n  binwake observe --pod FILE --node FILE --report FILE --container NAME\n  binwake manifest-proof --image IMAGE_AT_DIGEST\n  binwake runtime --trusted-image --image IMAGE --report REPORT --platform PLATFORM\n  binwake publish --image IMAGE --attestation FILE --key PUBLIC.pem\n  binwake discover --image IMAGE\n  binwake admission --policy FILE --key PUBLIC.pem [--request FILE | --tls-cert FILE --tls-key FILE]\n  binwake render --report REPORT --format junit|sarif|cyclonedx\n  binwake version\n\nOptions go before IMAGE. Exit codes: 0 pass, 1 definite failure, 2 incomplete/usage.")
 }
 func safe(s string) string {
 	return strings.Map(func(r rune) rune {
@@ -80,6 +80,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if args[0] == "observe" {
 		return observeCommand(args[1:], stdout, stderr)
+	}
+	if args[0] == "gpu-preflight" {
+		return gpuPreflightCommand(args[1:], stdout, stderr)
 	}
 	if args[0] == "target-profile" {
 		return targetProfileCommand(args[1:], stdout, stderr)
@@ -291,3 +294,4 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return r.ExitCode()
 }
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+

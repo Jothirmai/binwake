@@ -1,0 +1,144 @@
+# Experimental GPU runtime-mount preflight
+
+## What it checks (and what it does not)
+
+A GPU container may intentionally omit host NVIDIA driver libraries. An
+image-only missing dependency is a failure of that **image-only** contract,
+not proof of failure in a GPU deployment. Conversely, assuming an NVIDIA
+runtime will inject all the required driver libraries is not proof of
+compatibility.
+
+`gpu-preflight` accepts an **operator-captured**, node-specific snapshot of
+explicit read-only **file** mounts. It reuses Binwake's OCI integrity and
+static ELF dependency/ABI engine, projects verified library bytes into
+canonical destinations of the virtual image filesystem, and emits a
+separate conditional verdict. Ordinary `check` behavior is unchanged.
+
+- Require an expected node identity, fresh observation, immutable image root
+  and exactly one matching selected native child (Linux AMD64 or ARM64).
+- Require a caller-declared minimum driver version; compare numeric components,
+  not strings. This is a declared policy, not a built-in CUDA compatibility
+  table or proof of kernel driver compatibility.
+- Require an explicit `libcuda.so.1` mount, verify each artifact's SHA-256,
+  inspect its native machine class, ELF dynamic metadata, SONAME, and ABI.
+- Use the same resolver to check dependencies and relocation imports after
+  projection. A PASS requires the mounted `libcuda.so.1` to be traversed in
+  the modeled startup graph. If it is only loaded later by `dlopen`, the
+  result stays INCONCLUSIVE.
+- Reject incomplete, stale or mismatched snapshots, unverified bytes,
+  writable mounts, overlaps/duplicates, unknown mount ancestors and
+  symlink targets. No image bytes or mount bytes are executed or extracted.
+- Report image-only and projected outcomes separately. The projection's
+  policy and contract hashes differ from normal image-only evidence. The
+  wrapper report is not an ordinary signed/admission report.
+- Do not treat this result as CUDA runtime success, GPU scheduling success,
+  device accessibility, actual mount provenance, kernel/module compatibility,
+  a full OCI hook/CDI or Kubernetes model, or general application health.
+  The snapshot's completeness and authenticity are operator assertions.
+
+## Capture from your authorized staging node
+
+Use the exact image reference and static report for the expected node and
+platform. Inspect the actual effective NVIDIA runtime/CDI configuration and
+individual read-only library mount destinations with your existing authorized
+runtime tooling; do not infer mounts from a container tag. Record the real
+node unique identity, UTC observation time and node driver version (for
+example, from an authorized `nvidia-smi --query-gpu=driver_version
+--format=csv,noheader` invocation). Copy only the resolved regular library
+files to a private evidence bundle, using simple filenames and SHA-256. Do
+not publish proprietary driver library bytes. Do not include credentials
+or unrelated host metadata.
+
+The v1 model supports canonical file paths and only versioned NVIDIA library
+names; symlink destinations, directory mounts, runtime changes to search
+order/environment, device injection and arbitrary OCI hooks are not modeled.
+Set `complete: true` only if the supplied file mounts and the image's
+startup environment completely represent the selected **file-mount** model;
+otherwise leave it false and preserve uncertainty. One contract per
+materially different node and image. The validator does not authenticate a
+snapshot itself; keep acquisition, file storage and invocation operator
+controlled. Minimum-driver requirements must come from the actual workload
+and your own compatibility policy, not this example.
+
+Example (substitute actual digest, node identity, observation time and
+observed version; the placeholder hashes below are not valid evidence):
+
+```json
+{
+  "schema_version": 1,
+  "root_digest": "sha256:ROOT_DIGEST",
+  "image_digest": "sha256:SELECTED_CHILD_DIGEST",
+  "platform": "linux/amd64",
+  "node_id": "node-uid",
+  "observed_at": "2026-12-31T00:00:00Z",
+  "driver_version": "550.54.14",
+  "complete": true,
+  "mounts": [{
+    "destination": "/usr/lib/x86_64-linux-gnu/libcuda.so.1",
+    "file": "driver-libcuda",
+    "sha256": "sha256:FILE_DIGEST",
+    "read_only": true
+  }]
+}
+```
+
+```sh
+binwake gpu-preflight --image "$IMAGE_AT_DIGEST" \
+  --contract gpu.json --bundle private-driver-evidence \
+  --node-id "$EXPECTED_NODE_ID" --min-driver "$WORKLOAD_MINIMUM_DRIVER" \
+  --max-age 1h > gpu-preflight.json
+```
+
+Use `--layout DIR` for an existing immutable OCI layout instead of an image
+reference. The root digest is then the hash of its index bytes. The selected
+child digest must match the independently recorded image manifest. Exit
+codes: 0 conditional projected static PASS; 1 confirmed modeled violation;
+2 incomplete/unsupported evidence. All reports have `cuda_executed: false`.
+
+## Separate native CUDA smoke test
+
+On an **authorized trusted** staging runtime, build the small
+`scripts/cuda-smoke.c` probe against the intended distribution's libc and
+run it in the actual target container/node context, under the same GPU
+injection configuration and a bounded timeout:
+
+```sh
+cc -O2 -Wall -Wextra -Werror scripts/cuda-smoke.c -o cuda-smoke -ldl
+timeout 15s ./cuda-smoke
+```
+
+The probe uses the native driver API to call `cuInit(0)`,
+`cuDeviceGetCount`, and `cuDriverGetVersion`. It returns INCONCLUSIVE when
+the driver library is unavailable. Do not run it on untrusted code. A
+successful probe is limited to those calls on the observed node: it is not
+a functional inference/compute workload test. Keep the output with the
+actual deployment, image and node evidence without embedding device secrets.
+
+## Reproducible validation
+
+```sh
+CGO_ENABLED=0 go build -o binwake ./cmd/binwake
+python3 scripts/verify-distro-loader.py ./binwake --output native-loader.json
+python3 scripts/verify-gpu-preflight.py ./binwake gpu-fixtures.json
+```
+
+The distro oracle compiles trusted C source with each distro's own toolchain
+and executes only these controls natively: present provider, missing provider,
+and required symbol removed. It independently compares loader exit and
+diagnostic with the static scanner on the exact compiled ELF bytes. This is
+not a claim about all distro loader behavior: it uses explicit dependency
+paths and a libc-free startup control.
+
+The GPU projection suite compiles mock DSOs with the CUDA driver SONAME,
+not NVIDIA GPU code. It tests a correct provider, removed symbol, wrong ELF
+machine, insufficient declared driver, tampered bytes, missing/incomplete,
+stale, node/image mismatch, unsafe destination and writable mount. A
+separate native mock-loader control confirms the correct and missing-symbol
+fixture behavior. Real NVIDIA driver/device initialization requires access
+to actual GPU hardware and remains a separate stage.
+
+The validation workflow covers Ubuntu, Debian and Alpine on native AMD64
+and ARM64 runners, recording the pulled immutable base reference and actual
+loader SHA-256; the mock GPU projection runs on both native architectures.
+Workflow execution and outcomes must be verified separately; the existence
+of a workflow is not evidence that its checks passed.
